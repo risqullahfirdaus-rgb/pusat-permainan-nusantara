@@ -1,0 +1,193 @@
+<!DOCTYPE html>
+<html lang="id">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Pusat Permainan Nusantara</title>
+  <style>
+    :root {
+      --bg: #0f172a;
+      --card: #1e293b;
+      --card-border: #334155;
+      --text: #f8fafc;
+      --muted: #94a3b8;
+      --accent: #eab308;
+      --accent-dark: #ca8a04;
+      --emerald: #10b981;
+    }
+    * { box-sizing: border-box; }
+    body {
+      margin: 0;
+      font-family: system-ui, -apple-system, Segoe UI, Roboto, sans-serif;
+      background: radial-gradient(circle at top, #1e293b 0%, var(--bg) 60%);
+      color: var(--text);
+      min-height: 100vh;
+      padding: 20px;
+    }
+    .wrap {
+      max-width: 820px;
+      margin: 0 auto;
+    }
+    header {
+      background: rgba(30, 41, 59, 0.85);
+      border: 1px solid var(--card-border);
+      border-radius: 18px;
+      padding: 22px;
+      margin-bottom: 18px;
+    }
+    .badge {
+      display: inline-block;
+      font-size: 12px;
+      font-weight: 700;
+      letter-spacing: 0.04em;
+      text-transform: uppercase;
+      color: var(--bg);
+      background: var(--accent);
+      padding: 4px 10px;
+      border-radius: 999px;
+      margin-bottom: 10px;
+    }
+    h1 {
+      margin: 0 0 6px;
+      font-size: clamp(24px, 4vw, 34px);
+      line-height: 1.15;
+    }
+    .sub {
+      margin: 0;
+      color: var(--muted);
+      font-size: 14px;
+      line-height: 1.5;
+    }
+    .actions-bar {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 10px;
+      margin-top: 16px;
+    }
+    button, a.btn {
+      appearance: none;
+      border: 0;
+      border-radius: 12px;
+      padding: 12px 16px;
+      font-size: 14px;
+      font-weight: 700;
+      cursor: pointer;
+      text-decoration: none;
+      display: inline-flex;
+      align-items: center;
+      gap: 8px;
+    }
+    .btn-primary {
+      background: var(--accent);
+      color: #0f172a;
+    }
+    .btn-primary:hover { background: var(--accent-dark); }
+    .btn-secondary {
+      background: #0f172a;
+      color: var(--text);
+      border: 1px solid var(--card-border);
+    }
+    .grid {
+      display: grid;
+      grid-template-columns: repeat(auto-fit, minmax(240px, 1fr));
+      gap: 14px;
+    }
+    .card {
+      background: var(--card);
+      border: 1px solid var(--card-border);
+      border-radius: 16px;
+      padding: 18px;
+      display: flex;
+      flex-direction: column;
+      justify-content: space-between;
+      gap: 14px;
+    }
+    .card h2 {
+      margin: 0 0 6px;
+      font-size: 19px;
+    }
+    .card p {
+      margin: 0;
+      color: var(--muted);
+      font-size: 14px;
+      line-height: 1.45;
+    }
+    .status {
+      font-size: 12px;
+      font-weight: 700;
+      color: var(--emerald);
+      margin-bottom: 6px;
+      display: block;
+    }
+    .status.muted { color: var(--muted); }
+    .card.disabled { opacity: 0.72; }
+    .toast {
+      margin-top: 10px;
+      font-size: 13px;
+      color: var(--emerald);
+      min-height: 18px;
+    }
+    footer {
+      margin-top: 22px;
+      text-align: center;
+      color: var(--muted);
+      font-size: 12px;
+    }
+  </style>
+</head>
+<body>
+  <div class="wrap">
+    <header>
+      <span class="badge">Portal Resmi</span>
+      <h1>Pusat Permainan Nusantara</h1>
+      <p class="sub">
+        Satu pintu untuk masuk ke meja permainan, membagikan tautan sesi ke grup WhatsApp,
+        dan menambah permainan baru tanpa mengubah alamat utama.
+      </p>
+      <div class="actions-bar">
+        <a class="btn btn-primary" href="./bridge.html">Main Bridge Sekarang</a>
+        <button class="btn btn-secondary" type="button" id="copyLinkBtn">Salin Link Portal</button>
+      </div>
+      <div class="toast" id="toast" role="status" aria-live="polite"></div>
+    </header>
+
+    <section class="grid" aria-label="Daftar Permainan">
+      <article class="card">
+        <div>
+          <span class="status">Aktif • Multiplayer</span>
+          <h2>Bridge</h2>
+          <p>Permainan kartu duplikat dengan alur *room*, sinkronisasi *trick*, dan skor papan.</p>
+        </div>
+        <a class="btn btn-primary" href="./bridge.html">Buka Meja Bridge</a>
+      </article>
+
+      <article class="card disabled">
+        <div>
+          <span class="status muted">Segera Hadir</span>
+          <h2>Permainan Berikutnya</h2>
+          <p>Slot siap pakai untuk game tambahan di repositori ini (cukup tambahkan file HTML & tautan).</p>
+        </div>
+        <button class="btn btn-secondary" type="button" disabled>Dalam Persiapan</button>
+      </article>
+    </section>
+
+    <footer>
+      Pusat Permainan Nusantara • Simpan halaman ini ke Layar Utama HP untuk akses cepat.
+    </footer>
+  </div>
+
+  <script>
+    const copyBtn = document.getElementById("copyLinkBtn");
+    const toast = document.getElementById("toast");
+    copyBtn.addEventListener("click", async () => {
+      const url = window.location.href;
+      try {
+        await navigator.clipboard.writeText(url);
+        toast.textContent = "Link portal tersalin: " + url;
+      } catch {
+        toast.textContent = "Salin manual dari bilah alamat: " + url;
+      }
+    });
+  </script>
+</body>
+</html>
