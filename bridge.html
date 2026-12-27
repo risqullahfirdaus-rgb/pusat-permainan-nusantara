@@ -510,21 +510,109 @@
       const tw = trump ? wc.filter(c => c.suit === trump) : []; return tw[0] || legal.filter(c => c.suit !== trump).sort(asc)[0] || [...legal].sort(asc)[0];
     }
     function scheduleBotPlay() { clearTimers(); if (phase !== "playing" || !contract || pendingWinner || isHumanControlledSeat(turn) || isHumanSeat(turn)) { busy = false; return; } busy = true; botTimer = setTimeout(() => { botTimer = null; busy = false; const legal = legalCards(turn); if (!legal.length) return; const ch = chooseSmartBotCard(turn, legal); const idx = hands[turn].findIndex(c => c.suit === ch.suit && c.rank === ch.rank); if (idx >= 0) playCard(turn, idx); }, 480); }
+let resolveToken = 0;
+
     function finalizeTrick(fromRemote = false) {
-      clearTimers(); if (!pendingWinner) return; const { winner, cardsSnapshot, trickNumber } = pendingWinner; pendingWinner = null;
-      if (trickNumber < 1 || trickNumber > 13 || finalizedTrickNumbers.includes(trickNumber) || (tricksNS + tricksEW) >= 13) { trick = []; leadSuit = null; turn = winner; busy = false; if (tricksNS + tricksEW >= 13) finishBoard(fromRemote); else render(); return; }
-      finalizedTrickNumbers.push(trickNumber); const winSide = SEAT_META[winner].side; if (winSide === "NS") tricksNS += 1; else tricksEW += 1;
-      for (const s of SEATS) trickMarks[s].push(SEAT_META[s].side === winSide ? "won" : "lost");
-      lastTrickInfo = `Trik #${trickNumber} (Menang: ${SEAT_META[winner].code}): ` + cardsSnapshot.map(t => `${SEAT_META[t.seat].code} ${t.card.rank}${t.card.suit}`).join(" • ");
-      trick = []; leadSuit = null; turn = winner; busy = false; stateSeq += 1; saveRoomSnapshot();
-      if (!fromRemote) { broadcastRoomEvent(buildSyncPayload("sync")); pushCloudState("trick_done"); }
-      if (tricksNS + tricksEW >= 13) finishBoard(fromRemote); else { render(); triggerAutoTurnIfNeeded(); }
+      clearTimers();
+      if (!pendingWinner) return;
+
+      const { winner, cardsSnapshot, trickNumber, boardRef, seqRef } = pendingWinner;
+      pendingWinner = null;
+
+      // Cegah finalisasi lintas board / stale state
+      if (boardRef !== boardNum) {
+        busy = false;
+        render();
+        return;
+      }
+
+      const totalTricks = tricksNS + tricksEW;
+      const alreadyDone = finalizedTrickNumbers.includes(trickNumber);
+
+      if (trickNumber < 1 || trickNumber > 13 || alreadyDone || totalTricks >= 13) {
+        trick = [];
+        leadSuit = null;
+        turn = winner;
+        busy = false;
+        if (tricksNS + tricksEW >= 13) finishBoard(fromRemote);
+        else render();
+        return;
+      }
+
+      // Kunci nomor trik + pastikan trickMarks tidak dobel panjangnya
+      finalizedTrickNumbers.push(trickNumber);
+      const winSide = SEAT_META[winner].side;
+      if (winSide === "NS") tricksNS += 1;
+      else tricksEW += 1;
+
+      for (const s of SEATS) {
+        if (trickMarks[s].length < trickNumber) {
+          trickMarks[s].push(SEAT_META[s].side === winSide ? "won" : "lost");
+        }
+      }
+
+      lastTrickInfo =
+        `Trik #${trickNumber} (Menang: ${SEAT_META[winner].code}): ` +
+        cardsSnapshot.map(t => `${SEAT_META[t.seat].code} ${t.card.rank}${t.card.suit}`).join(" • ");
+
+      trick = [];
+      leadSuit = null;
+      turn = winner;
+      busy = false;
+      stateSeq = Math.max(stateSeq + 1, (seqRef || 0) + 1);
+      saveRoomSnapshot();
+
+      if (!fromRemote) {
+        broadcastRoomEvent(buildSyncPayload("sync"));
+        pushCloudState("trick_done");
+      }
+
+      if (tricksNS + tricksEW >= 13) {
+        finishBoard(fromRemote);
+      } else {
+        render();
+        triggerAutoTurnIfNeeded();
+      }
     }
+
     function resolveTrick(fromRemote = false) {
-      if (pendingWinner) return; clearTimers(); busy = true; const winner = getCurrentWinningPlay();
-      pendingWinner = { winner: winner.seat, cardsSnapshot: [...trick], trickNumber: Math.min(13, tricksNS + tricksEW + 1) };
-      saveRoomSnapshot(); if (!fromRemote) { broadcastRoomEvent(buildSyncPayload("sync")); pushCloudState("trick_pending"); }
-      render(); if (!holdTrick) resolveTimer = setTimeout(() => { resolveTimer = null; finalizeTrick(); }, 1600);
+      if (pendingWinner || busy) return;
+      if (!Array.isArray(trick) || trick.length < 4) return;
+
+      const expectedTrickNumber = tricksNS + tricksEW + 1;
+      if (expectedTrickNumber > 13 || finalizedTrickNumbers.includes(expectedTrickNumber)) {
+        return;
+      }
+
+      clearTimers();
+      busy = true;
+
+      const winner = getCurrentWinningPlay();
+      const token = ++resolveToken;
+
+      pendingWinner = {
+        winner: winner.seat,
+        cardsSnapshot: trick.map(t => ({ ...t })),
+        trickNumber: expectedTrickNumber,
+        boardRef: boardNum,
+        seqRef: stateSeq
+      };
+
+      saveRoomSnapshot();
+      if (!fromRemote) {
+        broadcastRoomEvent(buildSyncPayload("sync"));
+        pushCloudState("trick_pending");
+      }
+
+      render();
+
+      if (!holdTrick) {
+        resolveTimer = setTimeout(() => {
+          resolveTimer = null;
+          if (token !== resolveToken || !pendingWinner || pendingWinner.boardRef !== boardNum) return;
+          finalizeTrick(false);
+        }, 1600);
+      }
     }
     function scoreContractDuplicate(level, suit, tricksMade, dbl, vul) {
       const target = 6 + level, suitKey = SUIT_CODE[suit], kind = suitKey === "NT" ? "NT" : (suitKey === "S" || suitKey === "H") ? "MAJOR" : "MINOR";
@@ -559,21 +647,114 @@
     }
     function renderRoomChips() { document.getElementById("roomSeatChips").innerHTML = SEATS.map(s => `<span class="seat-chip ${roomState.players[s] !== "Bot" ? "taken" : ""}">${SEAT_META[s].code}${roomState.code && s === roomState.hostSeat ? " ★Host" : ""}: ${roomState.players[s]}</span>`).join(""); updateSeatSelectOptions(); }
     function broadcastRoomEvent(payload) { if (roomState.channel && roomState.code) roomState.channel.postMessage({ room: roomState.code, senderId: roomState.clientId, ...payload }); }
-    function applySnapshotFromRemote(d) {
-      if (!d) return; if (typeof d.seq === "number" && d.seq < stateSeq && d.type !== "deal") return;
-      if (typeof d.seq === "number") stateSeq = Math.max(stateSeq, d.seq); if (d.hostSeat) roomState.hostSeat = d.hostSeat;
-      if (d.players) roomState.players = { N: "Bot", E: "Bot", S: "Bot", W: "Bot", ...d.players }; if (d.seatOwners) roomState.seatOwners = { N: "", E: "", S: "", W: "", ...d.seatOwners };
-      if (d.maxBoards) { maxBoards = Number(d.maxBoards) || 16; document.getElementById("boardCountSelect").value = String(maxBoards); } if (d.mode) { mode = d.mode; document.getElementById("modeSelect").value = mode; }
-      if (typeof d.boardNum === "number") boardNum = d.boardNum; if (typeof d.matchFinished === "boolean") matchFinished = d.matchFinished; if (d.phase) phase = d.phase;
-      if (d.hands) hands = normalizeHands(d.hands); if (d.boardHcp) boardHcp = { N: 0, E: 0, S: 0, W: 0, ...d.boardHcp }; if (d.dealer) dealer = d.dealer; if (d.bidTurn) bidTurn = d.bidTurn;
-      if (d.bids) bids = normalizeArrayMap(d.bids); if (typeof d.passStreak === "number") passStreak = d.passStreak; if (typeof d.dblState === "number") dblState = d.dblState;
-      contract = d.contract || null; if (d.turn) turn = d.turn; leadSuit = d.leadSuit || null; openingLeadDone = Boolean(d.openingLeadDone);
-      if (d.trick) trick = normalizeArrayMap(d.trick); lastTrickInfo = d.lastTrickInfo || null;
-      if (typeof d.tricksNS === "number") tricksNS = Math.min(13, Math.max(0, d.tricksNS)); if (typeof d.tricksEW === "number") tricksEW = Math.min(13, Math.max(0, d.tricksEW));
-      if (d.trickMarks) trickMarks = normalizeTrickMarks(d.trickMarks); finalizedTrickNumbers = normalizeArrayMap(d.finalizedTrickNumbers).map(Number).filter(n => n >= 1 && n <= 13);
-      if (typeof d.totalNS === "number") totalNS = d.totalNS; if (typeof d.totalEW === "number") totalEW = d.totalEW;
-      if (d.scoreLogEntries) { scoreLogEntries = normalizeArrayMap(d.scoreLogEntries); renderScoreLog(); }
-      pendingWinner = d.pendingWinner || null; busy = Boolean(pendingWinner); saveRoomSnapshot();
+ function applySnapshotFromRemote(d) {
+      if (!d) return;
+
+      const incomingBoard = typeof d.boardNum === "number" ? d.boardNum : boardNum;
+      const isNewBoard = incomingBoard !== boardNum;
+
+      if (
+        typeof d.seq === "number" &&
+        d.seq < stateSeq &&
+        d.type !== "deal" &&
+        !isNewBoard
+      ) {
+        return;
+      }
+
+      if (typeof d.seq === "number") {
+        stateSeq = isNewBoard ? d.seq : Math.max(stateSeq, d.seq);
+      }
+
+      if (d.hostSeat) roomState.hostSeat = d.hostSeat;
+      if (d.players) roomState.players = { N: "Bot", E: "Bot", S: "Bot", W: "Bot", ...d.players };
+      if (d.seatOwners) roomState.seatOwners = { N: "", E: "", S: "", W: "", ...d.seatOwners };
+
+      if (d.maxBoards) {
+        maxBoards = Number(d.maxBoards) || 16;
+        const sel = document.getElementById("boardCountSelect");
+        if (sel) sel.value = String(maxBoards);
+      }
+      if (d.mode) {
+        mode = d.mode;
+        const modeSel = document.getElementById("modeSelect");
+        if (modeSel) modeSel.value = mode;
+      }
+
+      boardNum = incomingBoard;
+      if (typeof d.matchFinished === "boolean") matchFinished = d.matchFinished;
+      if (d.phase) phase = d.phase;
+
+      if (d.hands) hands = normalizeHands(d.hands);
+      if (d.boardHcp) boardHcp = { N: 0, E: 0, S: 0, W: 0, ...d.boardHcp };
+      if (d.dealer) dealer = d.dealer;
+      if (d.bidTurn) bidTurn = d.bidTurn;
+      if (d.bids) bids = normalizeArrayMap(d.bids);
+      if (typeof d.passStreak === "number") passStreak = d.passStreak;
+      if (typeof d.dblState === "number") dblState = d.dblState;
+
+      contract = d.contract || null;
+      if (d.turn) turn = d.turn;
+      leadSuit = d.leadSuit || null;
+      openingLeadDone = Boolean(d.openingLeadDone);
+
+      if (d.trick) trick = normalizeArrayMap(d.trick);
+      lastTrickInfo = d.lastTrickInfo || null;
+
+      if (typeof d.tricksNS === "number") tricksNS = Math.min(13, Math.max(0, d.tricksNS));
+      if (typeof d.tricksEW === "number") tricksEW = Math.min(13, Math.max(0, d.tricksEW));
+
+      if (d.trickMarks) {
+        trickMarks = normalizeTrickMarks(d.trickMarks);
+      } else if (isNewBoard) {
+        trickMarks = { N: [], E: [], S: [], W: [] };
+      }
+
+      const rawFinalized = normalizeArrayMap(d.finalizedTrickNumbers)
+        .map(Number)
+        .filter(n => Number.isInteger(n) && n >= 1 && n <= 13);
+      finalizedTrickNumbers = Array.from(new Set(rawFinalized)).sort((a, b) => a - b);
+
+      // Jaga konsistensi jumlah trik jika snapshot tidak membawa angka trik yang lebih besar
+      const finalizedCount = finalizedTrickNumbers.length;
+      if (tricksNS + tricksEW < finalizedCount && finalizedCount <= 13) {
+        const nsWon = Object.values(trickMarks?.N || []).filter(v => v === "won").length;
+        const ewWon = Object.values(trickMarks?.E || []).filter(v => v === "won").length;
+        if (nsWon + ewWon === finalizedCount) {
+          tricksNS = nsWon;
+          tricksEW = ewWon;
+        }
+      }
+
+      if (typeof d.totalNS === "number") totalNS = d.totalNS;
+      if (typeof d.totalEW === "number") totalEW = d.totalEW;
+      if (d.scoreLogEntries) {
+        scoreLogEntries = normalizeArrayMap(d.scoreLogEntries);
+        renderScoreLog();
+      }
+
+      clearTimers();
+      if (d.pendingWinner && typeof d.pendingWinner === "object") {
+        pendingWinner = {
+          ...d.pendingWinner,
+          boardRef: typeof d.pendingWinner.boardRef === "number" ? d.pendingWinner.boardRef : boardNum,
+          seqRef: typeof d.pendingWinner.seqRef === "number" ? d.pendingWinner.seqRef : stateSeq
+        };
+        busy = true;
+        if (!holdTrick) {
+          const token = ++resolveToken;
+          resolveTimer = setTimeout(() => {
+            resolveTimer = null;
+            if (token !== resolveToken || !pendingWinner || pendingWinner.boardRef !== boardNum) return;
+            finalizeTrick(true);
+          }, 1600);
+        }
+      } else {
+        pendingWinner = null;
+        busy = false;
+      }
+
+      saveRoomSnapshot();
     }
     function detachFirebaseRoom() { if (fbRoomRef) { fbRoomRef.off(); fbRoomRef = null; } fbOnline = false; }
     function attachFirebaseRoom(code, isHost, requestedSeat, finalName) {
