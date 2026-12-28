@@ -178,7 +178,22 @@
       this.ref = null;
       this.handler = null;
     }
-  };
-
+  
+  publishBotSafe(reason = "bot_sync") {
+      clearTimeout(this._botTimer);
+      this._botTimer = setTimeout(() => {
+        if (!this.ref) return;
+        const prevPublish = this.publishing;
+        this.publishing = false;
+        try {
+          if (typeof global.pushCloudState === "function") {
+            global.pushCloudState(reason);
+          }
+        } finally {
+          this.publishing = prevPublish;
+        }
+      }, 120);
+    },
+};
   global.BridgeSync = BridgeSync;
 })(window);
