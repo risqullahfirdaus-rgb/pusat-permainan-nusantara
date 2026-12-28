@@ -683,6 +683,8 @@ function isHumanSeat(seat) {
       const card = hands[seat]?.[idx];
       if (!card || phase !== "playing" || seat !== turn || pendingWinner) return;
       if (!fromRemote && roomState.code && !isHumanControlledSeat(seat)) return;
+      const allowed = legalCards(seat);
+if (!allowed.some((c) => c.suit === card.suit && c.rank === card.rank)) return;
       hands[seat].splice(idx, 1);
       if (!leadSuit) leadSuit = card.suit;
       if (!openingLeadDone) openingLeadDone = true;
@@ -763,7 +765,7 @@ function isHumanSeat(seat) {
       stateSeq += 1;
       if (!fromRemote) {
         saveRoomSnapshot();
-        broadcastRoomEvent(buildSyncPayload("sync"));
+      broadcastRoomEvent({ type: "sync", state: buildSyncPayload("sync") });
         pushCloudState("trick_done");
       }
       if (tricksNS + tricksEW >= 13) finishBoard(fromRemote);
