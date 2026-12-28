@@ -882,7 +882,7 @@ function isHumanSeat(seat) {
 
     function applySnapshotFromRemote(d) {
       if (!d) return;
-      if (typeof d.seq === "number" && d.seq < stateSeq && d.type !== "deal" && d.phase !== "bidding") return;
+     // if (typeof d.seq === "number" && d.seq < stateSeq && d.type !== "deal" && d.phase !== "bidding") return;
       if (typeof d.seq === "number") stateSeq = Math.max(stateSeq, d.seq);
       if (d.hostSeat) roomState.hostSeat = d.hostSeat;
       if (d.players) roomState.players = { N: "", E: "", S: "", W: "", ...d.players };
