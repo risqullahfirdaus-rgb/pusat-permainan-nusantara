@@ -291,6 +291,7 @@
   </div>
 
   <script src="https://www.gstatic.com/firebasejs/11.6.1/firebase-app-compat.js"></script>
+  <script src="./bridge-sync.js"></script>
   <script src="https://www.gstatic.com/firebasejs/11.6.1/firebase-database-compat.js"></script>
   <script>
     const firebaseConfig = {
@@ -1247,6 +1248,65 @@ function connectRoom(code, isHost, seatOverride, nameOverride) {
     } else {
       dealBoard();
     }
+
+    // ============================================================================
+// BAGIAN 2: HOOK AKTIVASI (TEMPEL DI RUANG KOSONG AKHIR <script>)
+// ============================================================================
+(function wireBridgeSyncOnce() {
+  if (!window.BridgeSync || window.__bridgeSyncWired) return;
+  window.__bridgeSyncWired = true;
+
+  const origPushCloudState =
+    typeof pushCloudState === "function" ? pushCloudState.bind(window) : null;
+  const origApplySnapshot =
+    typeof applySnapshotFromRemote === "function"
+      ? applySnapshotFromRemote.bind(window)
+      : null;
+  const origBuildSync =
+    typeof buildSyncPayload === "function" ? buildSyncPayload.bind(window) : null;
+  const origAttachFirebaseRoom =
+    typeof attachFirebaseRoom === "function"
+      ? attachFirebaseRoom.bind(window)
+      : null;
+
+  if (origPushCloudState) {
+    window.pushCloudState = function patchedPushCloudState(reason = "sync") {
+      if (window.fbRoomRef && window.roomState && window.roomState.code) {
+        const ok = window.BridgeSync.publish(
+          reason,
+          origPushCloudState,
+          origBuildSync
+        );
+        if (ok) return;
+      }
+      return origPushCloudState(reason);
+    };
+  }
+
+  if (origAttachFirebaseRoom) {
+    window.attachFirebaseRoom = function patchedAttachFirebaseRoom(
+      code,
+      isHost,
+      finalSeat,
+      finalName
+    ) {
+      const res = origAttachFirebaseRoom(code, isHost, finalSeat, finalName);
+      setTimeout(() => {
+        if (window.fbRoomRef) {
+          window.BridgeSync.attach(
+            window.fbRoomRef,
+            code,
+            isHost,
+            origApplySnapshot,
+            origPushCloudState,
+            origBuildSync
+          );
+        }
+      }, 150);
+      return res;
+    };
+  }
+})();
   </script>
 </body>
 </html>
