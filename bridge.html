@@ -432,7 +432,7 @@ function isHumanSeat(seat) {
     function pushCloudState(type = "sync") {
       if (suppressRemotePublish || !roomState.code) return;
       if (fbDb && fbRoomRef) {
-        fbRoomRef.child("state").set(buildSyncPayload(type)).catch(() => {});
+       fbRoomRef.child("state").set(buildSyncPayload(type)).catch((e) => console.error("Firebase set error:", e));
       }
     }
     function saveRoomSnapshot() {
@@ -1031,7 +1031,7 @@ function isHumanSeat(seat) {
     const d = snap.val();
     if (!d) return;
     if (d.senderId && d.senderId === roomState.clientId && d.type !== "deal") return;
-    if (typeof d.seq === "number" && d.seq <= stateSeq && d.type !== "deal") return;
+    //if (typeof d.seq === "number" && d.seq <= stateSeq && d.type !== "deal") return;
     suppressRemotePublish = true;
     applySnapshotFromRemote(d);
     render();
