@@ -733,6 +733,13 @@ if (!allowed.some((c) => c.suit === card.suit && c.rank === card.rank)) return;
       const trumpWinners = trump ? winningCards.filter(c => c.suit === trump) : [];
       return trumpWinners[0] || legal.filter(c => c.suit !== trump).sort(byValAsc)[0] || [...legal].sort(byValAsc)[0];
     }
+    function kickBotTurnIfNeeded() {
+  if (phase !== "playing" || matchFinished || !contract) return;
+  if (busy || pendingWinner || trick.length >= 4) return;
+  if (isHumanControlledSeat(turn) || isHumanSeat(turn)) return;
+  if (roomState.code && !isRoomHost()) return;
+  if (typeof scheduleBotPlay === "function") scheduleBotPlay();
+}
     function scheduleBotPlay() {
       clearTimers();
       if (phase !== "playing" || !contract || pendingWinner) return;
@@ -772,6 +779,7 @@ if (!allowed.some((c) => c.suit === card.suit && c.rank === card.rank)) return;
       else {
         render();
         if (!isHumanControlledSeat(turn) && !isHumanSeat(turn) && (!roomState.code || isRoomHost())) scheduleBotPlay();
+        kickBotTurnIfNeeded();
       }
     }
 
@@ -783,7 +791,7 @@ if (!allowed.some((c) => c.suit === card.suit && c.rank === card.rank)) return;
       pendingWinner = { winner: winner.seat, cardsSnapshot: [...trick], trickNumber };
       if (!fromRemote) {
         saveRoomSnapshot();
-        broadcastRoomEvent(buildSyncPayload("sync"));
+      broadcastRoomEvent({ type: "sync", state: buildSyncPayload("sync") });
         pushCloudState("trick_pending");
       }
       render();
