@@ -957,7 +957,11 @@ if (!allowed.some((c) => c.suit === card.suit && c.rank === card.rank)) return;
 
     if (cloudState) {
       applySnapshotFromRemote(cloudState);
-    }
+      if (typeof kickBotTurnIfNeeded === "function") kickBotTurnIfNeeded();
+    } else if (isHost && typeof pushCloudState === "function") {
+  saveRoomSnapshot();
+  pushCloudState("room_init");
+}
     for (const s of SEATS) {
       const entry = cloudSeats[s];
       if (entry && entry.clientId) {
