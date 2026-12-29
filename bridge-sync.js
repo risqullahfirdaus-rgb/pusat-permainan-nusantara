@@ -1,12 +1,18 @@
 // ============================================================================
-// BAGIAN 1: BRIDGE SYNC ADAPTER (BARU - TANPA MENGUBAH LOGIKA LAMA)
+// BRIDGE SYNC ADAPTER (STABIL - ANTI PING-PONG & AMAN SAAT REFRESH)
 // ============================================================================
 (function (global) {
   "use strict";
 
   const BridgeSync = {
     lastAppliedSeq: 0,
+    lastPublishedSig: "",
     publishing: false,
+    applyingRemote: false,
+    publishCooldownTimer: null,
+    renderTimer: null,
+    botTimer: null,
+    _botTimer: null,
     roomCode: null,
     isHost: false,
     ref: null,
@@ -54,30 +60,71 @@
       };
     },
 
+    scheduleRender() {
+      if (this.renderTimer) return;
+      const raf =
+        typeof global.requestAnimationFrame === "function"
+          ? global.requestAnimationFrame.bind(global)
+          : (cb) => setTimeout(cb, 16);
+
+      this.renderTimer = raf(() => {
+        this.renderTimer = null;
+        if (typeof global.render === "function") {
+          global.render();
+        }
+      });
+    },
+
+    scheduleBotKick(delayMs = 180) {
+      clearTimeout(this.botTimer);
+      this.botTimer = setTimeout(() => {
+        this.botTimer = null;
+        if (typeof global.kickBotTurnIfNeeded === "function") {
+          global.kickBotTurnIfNeeded();
+        }
+      }, delayMs);
+    },
+
     publish(reason, legacyPushFn, legacyBuildFn) {
-      if (!this.ref || this.publishing) return false;
-      if (typeof global.suppressRemotePublish === "boolean" && global.suppressRemotePublish) {
-        return false;
-      }
+      if (!this.ref || this.publishing || this.applyingRemote) return false;
+      if (global.suppressRemotePublish === true) return false;
 
       const rawPayload =
         typeof legacyBuildFn === "function" ? legacyBuildFn("sync") : null;
       const envelope = this.buildEnvelope(reason, rawPayload);
 
+      const sig = JSON.stringify({
+        boardNum: envelope.boardNum,
+        phase: envelope.phase,
+        turn: envelope.turn,
+        bidTurn: envelope.bidTurn,
+        bidCount: envelope.bidHistory.length,
+        tricksNS: envelope.tricksNS,
+        tricksEW: envelope.tricksEW,
+        finalizedCount: envelope.finalizedTrickNumbers.length
+      });
+
+      if (reason !== "room_init" && sig === this.lastPublishedSig) {
+        return false;
+      }
+
       this.publishing = true;
+      clearTimeout(this.publishCooldownTimer);
+
       try {
         if (typeof global.stateSeq === "number") {
           global.stateSeq = envelope.stateSeq;
         }
         this.lastAppliedSeq = Math.max(this.lastAppliedSeq, envelope.stateSeq);
+        this.lastPublishedSig = sig;
 
-        // Tulis state & seats secara atomik di node room agar tidak parsial
         const updates = { state: envelope };
         if (global.roomState && global.roomState.seatOwners && global.SEATS) {
           const seatsObj = {};
           for (const s of global.SEATS) {
             const clientId = global.roomState.seatOwners[s] || "";
-            const name = (global.roomState.players && global.roomState.players[s]) || "";
+            const name =
+              (global.roomState.players && global.roomState.players[s]) || "";
             if (clientId || name) {
               seatsObj[s] = { clientId, name };
             }
@@ -92,9 +139,9 @@
         }
         return true;
       } finally {
-        setTimeout(() => {
+        this.publishCooldownTimer = setTimeout(() => {
           this.publishing = false;
-        }, 60);
+        }, 180);
       }
     },
 
@@ -102,7 +149,6 @@
       if (!cloudState || typeof cloudState !== "object") return false;
       const seq = this.readSeq(cloudState);
 
-      // Izinkan reset board baru (boardNum berubah) walau seq sempat lebih kecil
       const boardChanged =
         cloudState.boardNum != null &&
         global.boardNum != null &&
@@ -112,6 +158,7 @@
         return false;
       }
 
+      this.applyingRemote = true;
       global.suppressRemotePublish = true;
       try {
         if (typeof legacyApplyFn === "function") {
@@ -123,14 +170,40 @@
             global.stateSeq = Math.max(global.stateSeq, seq);
           }
         }
-        if (typeof global.render === "function") global.render();
-        if (typeof global.kickBotTurnIfNeeded === "function") {
-          global.kickBotTurnIfNeeded();
-        }
+        this.scheduleRender();
+        this.scheduleBotKick(220);
         return true;
       } finally {
         global.suppressRemotePublish = false;
+        setTimeout(() => {
+          this.applyingRemote = false;
+        }, 80);
       }
+    },
+
+    mergeSeatsFromRemote(remoteSeats) {
+      if (!remoteSeats || !global.roomState || !global.SEATS) return;
+      const currentOwners = global.roomState.seatOwners || {};
+      const currentPlayers = global.roomState.players || {};
+      const nextOwners = { N: "", E: "", S: "", W: "" };
+      const nextPlayers = { N: "", E: "", S: "", W: "" };
+
+      for (const s of global.SEATS) {
+        const entry = remoteSeats[s];
+        if (entry && entry.clientId) {
+          nextOwners[s] = entry.clientId;
+          nextPlayers[s] = entry.name || currentPlayers[s] || "";
+        } else if (currentOwners[s] === global.roomState.clientId) {
+          // Pertahankan kursi milik client sendiri jika snapshot seats belum lengkap
+          nextOwners[s] = currentOwners[s];
+          nextPlayers[s] = currentPlayers[s] || "";
+        } else if (entry && entry.name) {
+          nextPlayers[s] = entry.name;
+        }
+      }
+
+      global.roomState.seatOwners = nextOwners;
+      global.roomState.players = nextPlayers;
     },
 
     attach(roomRef, code, isHost, legacyApplyFn, legacyPushFn, legacyBuildFn) {
@@ -138,27 +211,16 @@
       this.roomCode = code;
       this.isHost = Boolean(isHost);
       this.ref = roomRef;
-      this.lastAppliedSeq = 0;
 
       if (!roomRef || typeof roomRef.on !== "function") return;
 
       this.handler = (snap) => {
-        if (this.publishing) return;
+        if (this.publishing || this.applyingRemote) return;
         const val = snap && typeof snap.val === "function" ? snap.val() : null;
         if (!val) return;
 
-        if (val.seats && global.roomState && global.SEATS) {
-          const nextOwners = { N: "", E: "", S: "", W: "" };
-          const nextPlayers = { N: "", E: "", S: "", W: "" };
-          for (const s of global.SEATS) {
-            const entry = val.seats[s];
-            if (entry && entry.clientId) {
-              nextOwners[s] = entry.clientId;
-              if (entry.name) nextPlayers[s] = entry.name;
-            }
-          }
-          global.roomState.seatOwners = nextOwners;
-          global.roomState.players = nextPlayers;
+        if (val.seats) {
+          this.mergeSeatsFromRemote(val.seats);
         }
 
         if (val.state) {
@@ -175,25 +237,24 @@
       if (this.ref && this.handler && typeof this.ref.off === "function") {
         this.ref.off("value", this.handler);
       }
+      clearTimeout(this.publishCooldownTimer);
+      clearTimeout(this.botTimer);
+      clearTimeout(this._botTimer);
       this.ref = null;
       this.handler = null;
     },
-  
-  publishBotSafe(reason = "bot_sync") {
+
+    publishBotSafe(reason = "bot_sync") {
       clearTimeout(this._botTimer);
       this._botTimer = setTimeout(() => {
-        if (!this.ref) return;
-        const prevPublish = this.publishing;
-        this.publishing = false;
-        try {
-          if (typeof global.pushCloudState === "function") {
-            global.pushCloudState(reason);
-          }
-        } finally {
-          this.publishing = prevPublish;
+        this._botTimer = null;
+        if (!this.ref || this.publishing || this.applyingRemote) return;
+        if (typeof global.pushCloudState === "function") {
+          global.pushCloudState(reason);
         }
-      }, 120);
-    },
-};
+      }, 220);
+    }
+  };
+
   global.BridgeSync = BridgeSync;
 })(window);
