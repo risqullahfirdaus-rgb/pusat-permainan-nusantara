@@ -636,15 +636,18 @@ function isHumanSeat(seat) {
 
       bidTurn = nextSeat(bidTurn);
       render(); saveRoomSnapshot();
-      if (!fromRemote) {
+    if (!fromRemote) {
   broadcastRoomEvent({ type: "bid", seat, level, suit, action, state: buildSyncPayload("sync") });
+  pushCloudState("bid_turn");
+} else if (roomState.code && isRoomHost()) {
+  pushCloudState("bid_turn");
 }
-if (roomState.code && isRoomHost()) {
+
   pushCloudState("bid_turn");
 }
 
       if (!isHumanSeat(bidTurn) && (!roomState.code || isRoomHost())) scheduleBotBid();
-    }
+    
     function scheduleBotBid() {
       clearTimers();
       if (phase !== "bidding" || matchFinished) { busy = false; return; }
