@@ -880,14 +880,64 @@ if (!allowed.some((c) => c.suit === card.suit && c.rank === card.rank)) return;
       document.getElementById("rdblBtn").disabled = !(humanTurn && canRedouble(bidTurn));
     }
 
+       function getSeatBaseLabel(seat) {
+      const defaults = {
+        S: "Kursi S (Anda)",
+        N: "Kursi U/N",
+        E: "Kursi T/E",
+        W: "Kursi B/W"
+      };
+      return defaults[seat] || `Kursi ${seat}`;
+    }
+
+    function syncSeatSelectOptions() {
+      const seatEl = document.getElementById("mySeatSelect");
+      if (!seatEl) return;
+
+      const owners = roomState.seatOwners || {};
+      const players = roomState.players || {};
+      let firstFreeSeat = "";
+
+      for (const opt of seatEl.options) {
+        const seat = opt.value;
+        const owner = String(owners[seat] || "").trim();
+        const playerName = String(players[seat] || "").trim();
+        const takenByOther =
+          Boolean(owner && owner !== roomState.clientId) ||
+          (!owner && Boolean(playerName) && playerName.toLowerCase() !== "bot" && roomState.mySeat !== seat);
+        const takenByMe = owner === roomState.clientId;
+
+        opt.disabled = takenByOther;
+        if (takenByMe) {
+          opt.textContent = `${getSeatBaseLabel(seat)} • Anda (${playerName || "Terisi"})`;
+        } else if (takenByOther) {
+          opt.textContent = `${getSeatBaseLabel(seat)} • Terisi (${playerName || "Pemain"})`;
+        } else {
+          opt.textContent = `${getSeatBaseLabel(seat)} • Kosong`;
+          if (!firstFreeSeat) firstFreeSeat = seat;
+        }
+      }
+
+      if (!roomState.seatLocked) {
+        const currentOpt = [...seatEl.options].find((o) => o.value === seatEl.value);
+        if (currentOpt && currentOpt.disabled && firstFreeSeat) {
+          seatEl.value = firstFreeSeat;
+        }
+      } else if (roomState.mySeat) {
+        seatEl.value = roomState.mySeat;
+      }
+    }
+
     function renderRoomChips() {
-      document.getElementById("roomSeatChips").innerHTML = SEATS.map(s => {
+      document.getElementById("roomSeatChips").innerHTML = SEATS.map((s) => {
         const taken = isSeatOccupied(s);
         const label = taken ? (roomState.players[s] || "Terisi") : "Kosong (Bot)";
         const hostTag = roomState.code && s === roomState.hostSeat ? " ★Host" : "";
         return `<span class="seat-chip ${taken ? "taken" : ""}">${SEAT_META[s].code}${hostTag}: ${label}</span>`;
       }).join("");
+      syncSeatSelectOptions();
     }
+
 
     function broadcastRoomEvent(payload) {
       if (roomState.channel && roomState.code) roomState.channel.postMessage({ room: roomState.code, senderId: roomState.clientId, ...payload });
