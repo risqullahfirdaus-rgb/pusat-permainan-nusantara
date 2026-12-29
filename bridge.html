@@ -1043,13 +1043,24 @@ async function claimSeatAtomic(roomRef, seat, playerName) {
     roomState.seatOwners = { N: "", E: "", S: "", W: "" };
 
     // 1. Pulihkan kursi & pemilik dari Firebase dulu
-    for (const s of SEATS) {
-      const entry = cloudSeats[s];
-      if (entry && entry.clientId) {
-        roomState.seatOwners[s] = entry.clientId;
-        if (entry.name) roomState.players[s] = entry.name;
-      }
-    }
+let myFoundSeat = "";
+for (const s of SEATS) {
+  const entry = cloudSeats[s];
+  if (entry && entry.clientId) {
+    roomState.seatOwners[s] = entry.clientId;
+    if (entry.name) roomState.players[s] = entry.name;
+    if (entry.clientId === roomState.clientId) myFoundSeat = s;
+  }
+}
+if (myFoundSeat) {
+  roomState.mySeat = myFoundSeat;
+  roomState.seatLocked = true;
+  const nameEl = document.getElementById("playerNameInput");
+  if (nameEl && roomState.players[myFoundSeat]) {
+    nameEl.value = roomState.players[myFoundSeat];
+  }
+}
+if (typeof lockSeatAndNameUi === "function") lockSeatAndNameUi();
 
     // 2. Terapkan state game setelah kursi siap
     if (cloudState) {
@@ -1161,30 +1172,41 @@ function connectRoom(code, isHost, seatOverride, nameOverride) {
   document.getElementById("roomCodeInput").value = roomState.code;
   roomNotice = "";
 
- const pref = loadMySeatPref(roomState.code);
+const pref = loadMySeatPref(roomState.code);
 const rawName = (nameOverride || document.getElementById("playerNameInput").value || "").trim();
 const inputName = rawName || (pref && pref.clientId === roomState.clientId && pref.name) || "Pemain";
 const requestedSeat = seatOverride || document.getElementById("mySeatSelect").value;
-  const snap = isSameRoom ? loadRoomSnapshot(roomState.code) : null;
+const snap = isSameRoom ? loadRoomSnapshot(roomState.code) : null;
 
-  if (!isSameRoom) {
-    roomState.players = { N: "", E: "", S: "", W: "" };
-    roomState.seatOwners = { N: "", E: "", S: "", W: "" };
-    roomState.seatLocked = false;
-    stateSeq = 0;
-  } else if (snap) {
-    applySnapshotFromRemote(snap);
+if (!isSameRoom) {
+  roomState.players = { N: "", E: "", S: "", W: "" };
+  roomState.seatOwners = { N: "", E: "", S: "", W: "" };
+  roomState.seatLocked = false;
+  stateSeq = 0;
+} else if (snap) {
+  applySnapshotFromRemote(snap);
+}
+
+let finalSeat = requestedSeat;
+const existingSeat = SEATS.find((s) => roomState.seatOwners && roomState.seatOwners[s] === roomState.clientId);
+const occupiedCount = SEATS.filter((s) => Boolean(roomState.seatOwners && roomState.seatOwners[s])).length;
+
+if (existingSeat) {
+  finalSeat = existingSeat;
+  roomState.seatLocked = true;
+} else if (occupiedCount >= 4) {
+  roomState.seatLocked = false;
+  roomNotice = "Room penuh";
+  if (typeof lockSeatAndNameUi === "function") lockSeatAndNameUi();
+  if (typeof scheduleRender === "function") scheduleRender();
+  return;
+} else if (pref && pref.clientId === roomState.clientId && pref.locked) {
+  const owner = getSeatOwner(pref.seat);
+  if (!owner || owner === roomState.clientId) {
+    finalSeat = pref.seat;
+    roomState.seatLocked = true;
   }
-
-  let finalSeat = requestedSeat;
-  if (pref && pref.clientId === roomState.clientId && pref.locked) {
-    const owner = getSeatOwner(pref.seat);
-    if (!owner || owner === roomState.clientId) {
-      finalSeat = pref.seat;
-      roomState.seatLocked = true;
-    }
-  }
-
+}
   roomState.mySeat = finalSeat;
   document.getElementById("playerNameInput").value = inputName;
 
