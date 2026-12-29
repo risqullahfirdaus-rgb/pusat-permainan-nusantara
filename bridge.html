@@ -1035,152 +1035,130 @@ if (typeof lockSeatAndNameUi === "function") lockSeatAndNameUi();
   return { ok: true, seat };
 }
 
-   function attachFirebaseRoom(code, isHost, finalSeat, finalName) {
-  detachFirebaseRoom();
-  if (!fbDb) return;
-  fbRoomRef = fbDb.ref("rooms/" + code);
-  fbOnline = true;
+    function attachFirebaseRoom(code, isHost, finalSeat, finalName) {
+      detachFirebaseRoom();
+      if (!fbDb) return;
+      fbRoomRef = fbDb.ref("rooms/" + code);
+      fbOnline = true;
 
-   fbRoomRef.once("value").then((snap) => {
-    const roomSnap = snap.val() || {};
-    const cloudState = roomSnap.state || null;
-    const cloudSeats = roomSnap.seats || {};
+      fbRoomRef.once("value").then((snap) => {
+        const roomSnap = snap.val() || {};
+        const cloudState = roomSnap.state || null;
+        const cloudSeats = roomSnap.seats || {};
 
-    suppressRemotePublish = true;
+        suppressRemotePublish = true;
+        roomState.players = { N: "", E: "", S: "", W: "" };
+        roomState.seatOwners = { N: "", E: "", S: "", W: "" };
 
-    roomState.players = { N: "", E: "", S: "", W: "" };
-    roomState.seatOwners = { N: "", E: "", S: "", W: "" };
+        let myFoundSeat = "";
+        for (const s of SEATS) {
+          const entry = cloudSeats[s];
+          if (entry && entry.clientId) {
+            roomState.seatOwners[s] = entry.clientId;
+            if (entry.name) roomState.players[s] = entry.name;
+            if (entry.clientId === roomState.clientId) myFoundSeat = s;
+          }
+        }
 
-// 1. Pulihkan kursi & pemilik dari Firebase tanpa menimpa kursi aktif yang sudah dikunci
-let myFoundSeat = "";
-for (const s of SEATS) {
-  const entry = cloudSeats[s];
-  if (entry && entry.clientId) {
-    roomState.seatOwners[s] = entry.clientId;
-    if (entry.name) roomState.players[s] = entry.name;
-    if (entry.clientId === roomState.clientId) myFoundSeat = s;
-  }
-}
+        if (myFoundSeat) {
+          roomState.mySeat = myFoundSeat;
+          roomState.seatLocked = true;
+          const nameEl = document.getElementById("playerNameInput");
+          if (nameEl && roomState.players[myFoundSeat]) {
+            nameEl.value = roomState.players[myFoundSeat];
+          }
+        } else {
+          const existingOwner = getSeatOwner(finalSeat);
+          if (existingOwner && existingOwner !== roomState.clientId) {
+            const freeSeat = SEATS.find((s) => !isSeatOccupied(s));
+            roomState.seatLocked = false;
+            roomNotice = freeSeat
+              ? `Kursi ${SEAT_META[finalSeat].code} sudah terisi. Pilih kursi kosong (${SEAT_META[freeSeat].code}) lalu klik Masuk Room.`
+              : "Room penuh (4/4 pemain). Tidak bisa masuk.";
+          } else if (countOccupiedSeats() >= 4) {
+            roomState.seatLocked = false;
+            roomNotice = "Room penuh (4/4 pemain). Tidak bisa masuk.";
+          } else {
+            roomState.mySeat = finalSeat;
+            roomState.seatLocked = true;
+            roomState.players[finalSeat] = finalName;
+            roomState.seatOwners[finalSeat] = roomState.clientId;
+            if (isHost && !cloudState) roomState.hostSeat = finalSeat;
+            saveMySeatPref(code, finalSeat, finalName);
+            fbRoomRef.child("seats/" + finalSeat).set({
+              name: finalName,
+              clientId: roomState.clientId,
+              seat: finalSeat,
+              locked: true,
+              joinedAt: Date.now()
+            }).catch(() => {});
+          }
+        }
 
-if (myFoundSeat) {
-  roomState.mySeat = myFoundSeat;
-  roomState.seatLocked = true;
-  const nameEl = document.getElementById("playerNameInput");
-  if (nameEl && roomState.players[myFoundSeat]) {
-    nameEl.value = roomState.players[myFoundSeat];
-  }
-} else if (roomState.seatLocked && roomState.mySeat) {
-  const currentOwner = roomState.seatOwners[roomState.mySeat];
-  if (currentOwner && currentOwner !== roomState.clientId) {
-    roomState.seatLocked = false;
-    roomNotice = `Kursi ${roomState.mySeat} sudah terisi. Pilih kursi kosong lalu klik Masuk Room.`;
-  }
-}
+        if (cloudState) {
+          applySnapshotFromRemote(cloudState);
+        }
 
-if (typeof lockSeatAndNameUi === "function") lockSeatAndNameUi();
+        suppressRemotePublish = false;
+        renderRoomChips();
+        render();
 
-    // 2. Terapkan state game setelah kursi siap
-    if (cloudState) {
-      applySnapshotFromRemote(cloudState);
-    }
-
-    const existingOwner = getSeatOwner(finalSeat);
-    const myExistingSeat = SEATS.find(s => getSeatOwner(s) === roomState.clientId);
-    let shouldDealInitialBoard = false;
-
-  if (myExistingSeat) {
-    roomState.mySeat = myExistingSeat;
-    roomState.seatLocked = true;
-    const pref = loadMySeatPref(code);
-    const restoredName =
-      roomState.players[myExistingSeat] ||
-      (pref && pref.clientId === roomState.clientId && pref.name) ||
-      (finalName && finalName !== "Pemain" ? finalName : "") ||
-      "Pemain";
-    roomState.players[myExistingSeat] = restoredName;
-    const nameEl = document.getElementById("playerNameInput");
-    if (nameEl) nameEl.value = restoredName;
-    roomNotice = "";
-    saveMySeatPref(code, myExistingSeat, roomState.players[myExistingSeat]);
-    fbRoomRef.child("seats/" + myExistingSeat).update({
-      name: roomState.players[myExistingSeat],
-      clientId: roomState.clientId,
-      seat: myExistingSeat
-    }).catch(() => {});
-    if (!cloudState && isHost) shouldDealInitialBoard = true;
-    } else if (existingOwner && existingOwner !== roomState.clientId) {
-      const freeSeat = SEATS.find(s => !isSeatOccupied(s));
-      roomState.seatLocked = false;
-      roomNotice = freeSeat
-        ? `Kursi ${SEAT_META[finalSeat].code} sudah terisi. Pilih kursi kosong (${SEAT_META[freeSeat].code}) lalu klik Masuk Room.`
-        : "Room penuh (4/4 pemain). Tidak bisa masuk.";
-    } else if (countOccupiedSeats() >= 4) {
-      roomState.seatLocked = false;
-      roomNotice = "Room penuh (4/4 pemain). Tidak bisa masuk.";
-    } else {
-      roomState.mySeat = finalSeat;
-      roomState.seatLocked = true;
-      roomState.players[finalSeat] = finalName;
-      roomState.seatOwners[finalSeat] = roomState.clientId;
-      if (isHost && !cloudState) roomState.hostSeat = finalSeat;
-      roomNotice = "";
-      saveMySeatPref(code, finalSeat, finalName);
-      fbRoomRef.child("seats/" + finalSeat).set({
-        name: finalName,
-        clientId: roomState.clientId,
-        seat: finalSeat,
-        joinedAt: Date.now()
+        if (!cloudState && isHost) {
+          if (typeof dealBoard === "function") dealBoard(false);
+          saveRoomSnapshot();
+          pushCloudState("room_init");
+        } else if (cloudState && isHost && typeof kickBotTurnIfNeeded === "function") {
+          kickBotTurnIfNeeded();
+        }
       }).catch(() => {});
-      if (!cloudState && isHost) shouldDealInitialBoard = true;
-    }
 
-    // 3. Init room / bot hanya dari host setelah kursi terkunci
-    if (!cloudState && isHost) {
-      if (shouldDealInitialBoard && typeof dealBoard === "function") {
-        dealBoard(false);
-      }
-      if (typeof saveRoomSnapshot === "function") saveRoomSnapshot();
-      if (typeof pushCloudState === "function") pushCloudState("room_init");
-    } else if (cloudState && isHost && typeof kickBotTurnIfNeeded === "function") {
-      kickBotTurnIfNeeded();
-    }
- }).catch(() => {});
+      fbRoomRef.child("seats").on("value", (snap) => {
+        const seatsData = snap.val() || {};
+        suppressRemotePublish = true;
+        for (const s of SEATS) {
+          const entry = seatsData[s];
+          if (entry && entry.clientId) {
+            roomState.seatOwners[s] = entry.clientId;
+            if (entry.name) roomState.players[s] = entry.name;
+          }
+        }
+        const mine = SEATS.find((s) => getSeatOwner(s) === roomState.clientId);
+        if (mine) {
+          roomState.mySeat = mine;
+          roomState.seatLocked = true;
+          const nameEl = document.getElementById("playerNameInput");
+          if (nameEl && roomState.players[mine]) nameEl.value = roomState.players[mine];
+        }
+        suppressRemotePublish = false;
+        saveRoomSnapshot();
+        renderRoomChips();
+        render();
+      });
 
-  fbRoomRef.child("seats").on("value", (snap) => {
-    const seatsData = snap.val() || {};
-    suppressRemotePublish = true;
-    for (const s of SEATS) {
-      const entry = seatsData[s];
-      if (entry && entry.clientId) {
-        roomState.seatOwners[s] = entry.clientId;
-        if (entry.name) roomState.players[s] = entry.name;
-      }
+      fbRoomRef.child("state").on("value", (snap) => {
+        const d = snap.val();
+        if (!d) return;
+        const remoteBidsLen = Array.isArray(d.bids) ? d.bids.length : 0;
+        if (
+          d.senderId &&
+          d.senderId === roomState.clientId &&
+          d.type !== "deal" &&
+          remoteBidsLen <= bids.length
+        ) {
+          return;
+        }
+        if (typeof d.seq === "number" && d.seq < stateSeq && d.type !== "deal" && remoteBidsLen <= bids.length) {
+          return;
+        }
+        suppressRemotePublish = true;
+        applySnapshotFromRemote(d);
+        render();
+        if (phase === "bidding" && !isHumanSeat(bidTurn) && isRoomHost()) scheduleBotBid();
+        if (phase === "playing" && contract && !pendingWinner && trick.length === 4) resolveTrick(true);
+        if (phase === "playing" && contract && !pendingWinner && !isHumanControlledSeat(turn) && !isHumanSeat(turn) && isRoomHost()) scheduleBotPlay();
+        suppressRemotePublish = false;
+      });
     }
-    const mine = SEATS.find(s => getSeatOwner(s) === roomState.clientId);
-    if (mine) {
-      roomState.mySeat = mine;
-      roomState.seatLocked = true;
-    }
-    suppressRemotePublish = false;
-    saveRoomSnapshot();
-    renderRoomChips();
-    render();
-  });
-
-  fbRoomRef.child("state").on("value", (snap) => {
-    const d = snap.val();
-    if (!d) return;
-    if (d.senderId && d.senderId === roomState.clientId && d.type !== "deal") return;
-   if (typeof d.seq === "number" && d.seq < stateSeq && d.type !== "deal") return;
-    suppressRemotePublish = true;
-    applySnapshotFromRemote(d);
-    render();
-    if (phase === "bidding" && !isHumanSeat(bidTurn) && isRoomHost()) scheduleBotBid();
-    if (phase === "playing" && contract && !pendingWinner && trick.length === 4) resolveTrick(true);
-    if (phase === "playing" && contract && !pendingWinner && !isHumanControlledSeat(turn) && !isHumanSeat(turn) && isRoomHost()) scheduleBotPlay();
-    suppressRemotePublish = false;
-  });
-}
 
     function connectRoom(code, isHost, seatOverride, nameOverride) {
       const cleanCode = String(code || "").toUpperCase();
