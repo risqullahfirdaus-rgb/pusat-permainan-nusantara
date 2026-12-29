@@ -1017,8 +1017,16 @@ async function claimSeatAtomic(roomRef, seat, playerName) {
     return { ok: false, reason: "SEAT_TAKEN" };
   }
 
-  roomState.mySeat = seat;
-  roomState.seatLocked = true;
+ roomState.mySeat = seat;
+roomState.seatLocked = true;
+if (!roomState.seatOwners) roomState.seatOwners = {};
+if (!roomState.players) roomState.players = {};
+roomState.seatOwners[seat] = roomState.clientId;
+roomState.players[seat] = cleanName;
+const nameEl = document.getElementById("playerNameInput");
+if (nameEl) nameEl.value = cleanName;
+if (typeof lockSeatAndNameUi === "function") lockSeatAndNameUi();
+
   roomState.seatOwners[seat] = roomState.clientId;
   roomState.players[seat] = cleanName;
   saveMySeatPref(roomState.code, seat, cleanName);
@@ -1222,13 +1230,7 @@ if (existingSeat) {
     if (typeof scheduleRender === "function") scheduleRender();
     return;
   }
-  finalSeat = requestedSeat;
-}
-  roomState.seatLocked = false;
-  roomNotice = "Room penuh";
-  if (typeof lockSeatAndNameUi === "function") lockSeatAndNameUi();
-  if (typeof scheduleRender === "function") scheduleRender();
-  return;
+ 
   roomState.mySeat = finalSeat;
   document.getElementById("playerNameInput").value = inputName;
 
@@ -1419,7 +1421,7 @@ document.getElementById("newBoardBtn").onclick = () => {
     } else {
       dealBoard();
     }
-
+}
     // ============================================================================
 // BAGIAN 2: HOOK AKTIVASI (TEMPEL DI RUANG KOSONG AKHIR <script>)
 // ============================================================================
