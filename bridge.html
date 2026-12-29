@@ -757,32 +757,33 @@ if (!allowed.some((c) => c.suit === card.suit && c.rank === card.rank)) return;
       }, 480);
     }
 
-    function finalizeTrick(fromRemote = false) {
-      if (!pendingWinner) return;
-      const { winner, cardsSnapshot, trickNumber } = pendingWinner;
-      if (finalizedTrickNumbers.includes(trickNumber) || (tricksNS + tricksEW) >= 13) {
-        pendingWinner = null; trick = []; busy = false; render(); return;
-      }
-      finalizedTrickNumbers.push(trickNumber);
-      pendingWinner = null;
-      const winSide = SEAT_META[winner].side;
-      if (winSide === "NS") tricksNS += 1; else tricksEW += 1;
-      for (const seat of SEATS) trickMarks[seat].push(SEAT_META[seat].side === winSide ? "won" : "lost");
-      lastTrickInfo = `Trik #${trickNumber} (Menang: ${SEAT_META[winner].code}): ` + cardsSnapshot.map(t => `${SEAT_META[t.seat].code} ${t.card.rank}${t.card.suit}`).join(" • ");
-      trick = []; leadSuit = null; turn = winner; busy = false;
-      stateSeq += 1;
-      if (!fromRemote) {
-        saveRoomSnapshot();
-      broadcastRoomEvent({ type: "sync", state: buildSyncPayload("sync") });
-        pushCloudState("trick_done");
-      }
-      if (tricksNS + tricksEW >= 13) finishBoard(fromRemote);
-      else {
-        render();
-        if (!isHumanControlledSeat(turn) && !isHumanSeat(turn) && (!roomState.code || isRoomHost())) scheduleBotPlay();
-        kickBotTurnIfNeeded();
-      }
-    }
+   function finalizeTrick(fromRemote = false) {
+  if (!pendingWinner) return;
+  if (!fromRemote && roomState.code && !isRoomHost()) return;
+  const { winner, cardsSnapshot, trickNumber } = pendingWinner;
+  if (finalizedTrickNumbers.includes(trickNumber) || (tricksNS + tricksEW) >= 13) {
+    pendingWinner = null; trick = []; busy = false; render(); return;
+  }
+  finalizedTrickNumbers.push(trickNumber);
+  pendingWinner = null;
+  const winSide = SEAT_META[winner].side;
+  if (winSide === "NS") tricksNS += 1; else tricksEW += 1;
+  for (const seat of SEATS) trickMarks[seat].push(SEAT_META[seat].side === winSide ? "won" : "lost");
+  lastTrickInfo = `Trik #${trickNumber} (Menang: ${SEAT_META[winner].code}): ` + cardsSnapshot.map(t => `${SEAT_META[t.seat].code} ${t.card.rank}${t.card.suit}`).join(" • ");
+  trick = []; leadSuit = null; turn = winner; busy = false;
+  stateSeq += 1;
+  saveRoomSnapshot();
+  if (!fromRemote) {
+    broadcastRoomEvent({ type: "sync", state: buildSyncPayload("sync") });
+    pushCloudState("trick_done");
+  }
+  if (tricksNS + tricksEW >= 13) finishBoard(fromRemote);
+  else {
+    render();
+    if (!isHumanControlledSeat(turn) && !isHumanSeat(turn) && (!roomState.code || isRoomHost())) scheduleBotPlay();
+    kickBotTurnIfNeeded();
+  }
+}
 
     function resolveTrick(fromRemote = false) {
       clearTimers(); busy = true;
@@ -974,18 +975,26 @@ if (!allowed.some((c) => c.suit === card.suit && c.rank === card.rank)) return;
     const myExistingSeat = SEATS.find(s => getSeatOwner(s) === roomState.clientId);
     let shouldDealInitialBoard = false;
 
-    if (myExistingSeat) {
-      roomState.mySeat = myExistingSeat;
-      roomState.seatLocked = true;
-      roomState.players[myExistingSeat] = finalName || roomState.players[myExistingSeat] || "Pemain";
-      roomNotice = "";
-      saveMySeatPref(code, myExistingSeat, roomState.players[myExistingSeat]);
-      fbRoomRef.child("seats/" + myExistingSeat).update({
-        name: roomState.players[myExistingSeat],
-        clientId: roomState.clientId,
-        seat: myExistingSeat
-      }).catch(() => {});
-      if (!cloudState && isHost) shouldDealInitialBoard = true;
+  if (myExistingSeat) {
+    roomState.mySeat = myExistingSeat;
+    roomState.seatLocked = true;
+    const pref = loadMySeatPref(code);
+    const restoredName =
+      roomState.players[myExistingSeat] ||
+      (pref && pref.clientId === roomState.clientId && pref.name) ||
+      (finalName && finalName !== "Pemain" ? finalName : "") ||
+      "Pemain";
+    roomState.players[myExistingSeat] = restoredName;
+    const nameEl = document.getElementById("playerNameInput");
+    if (nameEl) nameEl.value = restoredName;
+    roomNotice = "";
+    saveMySeatPref(code, myExistingSeat, roomState.players[myExistingSeat]);
+    fbRoomRef.child("seats/" + myExistingSeat).update({
+      name: roomState.players[myExistingSeat],
+      clientId: roomState.clientId,
+      seat: myExistingSeat
+    }).catch(() => {});
+    if (!cloudState && isHost) shouldDealInitialBoard = true;
     } else if (existingOwner && existingOwner !== roomState.clientId) {
       const freeSeat = SEATS.find(s => !isSeatOccupied(s));
       roomState.seatLocked = false;
@@ -1049,7 +1058,7 @@ if (!allowed.some((c) => c.suit === card.suit && c.rank === card.rank)) return;
     const d = snap.val();
     if (!d) return;
     if (d.senderId && d.senderId === roomState.clientId && d.type !== "deal") return;
-    //if (typeof d.seq === "number" && d.seq <= stateSeq && d.type !== "deal") return;
+   if (typeof d.seq === "number" && d.seq < stateSeq && d.type !== "deal") return;
     suppressRemotePublish = true;
     applySnapshotFromRemote(d);
     render();
@@ -1067,9 +1076,10 @@ function connectRoom(code, isHost, seatOverride, nameOverride) {
   document.getElementById("roomCodeInput").value = roomState.code;
   roomNotice = "";
 
-  const inputName = (nameOverride || document.getElementById("playerNameInput").value || "").trim() || "Pemain";
-  const requestedSeat = seatOverride || document.getElementById("mySeatSelect").value;
-  const pref = loadMySeatPref(roomState.code);
+ const pref = loadMySeatPref(roomState.code);
+const rawName = (nameOverride || document.getElementById("playerNameInput").value || "").trim();
+const inputName = rawName || (pref && pref.clientId === roomState.clientId && pref.name) || "Pemain";
+const requestedSeat = seatOverride || document.getElementById("mySeatSelect").value;
   const snap = isSameRoom ? loadRoomSnapshot(roomState.code) : null;
 
   if (!isSameRoom) {
@@ -1295,16 +1305,16 @@ function connectRoom(code, isHost, seatOverride, nameOverride) {
     ) {
       const res = origAttachFirebaseRoom(code, isHost, finalSeat, finalName);
       setTimeout(() => {
-        if (window.fbRoomRef) {
-          window.BridgeSync.attach(
-            window.fbRoomRef,
-            code,
-            isHost,
-            origApplySnapshot,
-            origPushCloudState,
-            origBuildSync
-          );
-        }
+        // if (window.fbRoomRef) {
+        //   window.BridgeSync.attach(
+        //     window.fbRoomRef,
+        //     code,
+        //     isHost,
+        //     origApplySnapshot,
+        //     origPushCloudState,
+        //     origBuildSync
+        //   );
+        // }
       }, 150);
       return res;
     };
