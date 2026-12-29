@@ -475,18 +475,18 @@
       return seat === roomState.mySeat;
     }
 
-    function isCardFaceUp(seat) {
-      if (phase === "finished" || matchFinished) return true;
-      if (roomState.code && !cardsRevealed) return false;
-      if (roomState.code) {
-        if (seat === roomState.mySeat) return true;
-        if (phase === "playing" && contract && openingLeadDone && seat === contract.dummy) return true;
-        return false;
-      }
-      if (seat === roomState.mySeat || seat === "S") return true;
-      if (phase === "playing" && contract && openingLeadDone && seat === contract.dummy) return true;
-      return false;
+ function isCardFaceUp(seat) {
+  if (phase === "finished" || matchFinished) return true;
+  if (roomState.code && !cardsRevealed) return false;
+  if (roomState.code) {
+    if (seat === roomState.mySeat) return true;
+    if (phase === "playing" && contract && (openingLeadDone || roomState.mySeat === contract.declarer) && seat === contract.dummy) {
+      return true;
     }
+    return false;
+  }
+  return seat === roomState.mySeat || seat === "S" || (phase === "playing" && contract && openingLeadDone && seat === contract.dummy);
+}
 
     function sortHands(trumpSuit = null) {
       const baseOrder = ["♠", "♥", "♦", "♣"];
@@ -1289,7 +1289,8 @@
         const meta = SEAT_META[seat], el = document.getElementById("hand-" + seat);
         const isSeatVul = meta.side === "NS" ? vul.NS : vul.EW;
         const role = contract && seat === contract.dummy ? " • Dummy" : contract && seat === contract.declarer ? " • Declarer" : seat === dealer ? " • Dealer" : "";
-        const pName = roomState.code ? (roomState.players[seat] ? ` [${roomState.players[seat]}]` : " [Bot]") : "";
+       const pName = roomState.code ? (isSeatOccupied(seat) && roomState.players[seat] ? ` [${roomState.players[seat]}]` : " [Bot]") : "";
+
         const labelEl = document.getElementById("label-" + seat);
         labelEl.textContent = `${meta.code}${seat === roomState.mySeat ? " (Anda)" : ""}${pName}${role} • ${hands[seat].length}`;
         const activeSeat = phase === "bidding" ? bidTurn : phase === "playing" ? turn : null;
