@@ -750,8 +750,11 @@ if (!allowed.some((c) => c.suit === card.suit && c.rank === card.rank)) return;
 }
     function scheduleBotPlay() {
       clearTimers();
-      if (phase !== "playing" || !contract || pendingWinner) return;
-      if (isHumanControlledSeat(turn) || isHumanSeat(turn)) { busy = false; return; }
+      if (phase !== "playing" || !contract || pendingWinner) { busy = false; return; }
+const dummySeat = typeof oppositeSeat === "function" && contract.declarer ? oppositeSeat(contract.declarer) : null;
+const isBotDeclarerDummy = contract && !isHumanSeat(contract.declarer) && turn === dummySeat;
+if (!isBotDeclarerDummy && (isHumanControlledSeat(turn) || isHumanSeat(turn))) { busy = false; return; }
+
       if (roomState.code && !isRoomHost()) { busy = false; return; }
       busy = true;
       botTimer = setTimeout(() => {
