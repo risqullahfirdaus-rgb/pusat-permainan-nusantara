@@ -20,22 +20,28 @@
 
     readSeq(state) {
       if (!state || typeof state !== "object") return 0;
-      return Number(state.stateSeq ?? state.seq ?? state.revision ?? 0) || 0;
+      return Number(state.seq ?? state.stateSeq ?? state.revision ?? 0) || 0;
     },
 
     buildEnvelope(reason, legacyPayload) {
-      const nextSeq = Math.max(
-        this.lastAppliedSeq + 1,
-        Number(global.stateSeq || 0) + 1
-      );
       const base =
         legacyPayload && typeof legacyPayload === "object"
           ? { ...legacyPayload }
           : {};
 
+      const baseSeq = Number(base.seq ?? base.stateSeq ?? global.stateSeq ?? 0) || 0;
+      const nextSeq = Math.max(this.lastAppliedSeq + 1, baseSeq + 1, baseSeq);
+      const bidsArr = Array.isArray(base.bids)
+        ? base.bids
+        : Array.isArray(global.bids)
+        ? global.bids
+        : [];
+
       return {
         ...base,
+        type: base.type || "sync",
         reason: reason || "sync",
+        seq: nextSeq,
         stateSeq: nextSeq,
         updatedAt: Date.now(),
         hands: base.hands ?? global.hands ?? null,
@@ -44,12 +50,14 @@
         phase: base.phase ?? global.phase ?? null,
         turn: base.turn ?? global.turn ?? null,
         bidTurn: base.bidTurn ?? global.bidTurn ?? null,
-        bidHistory: Array.isArray(base.bidHistory)
-          ? base.bidHistory
-          : Array.isArray(global.bidHistory)
-          ? global.bidHistory
-          : [],
+        bids: bidsArr,
         contract: base.contract ?? global.contract ?? null,
+        trick: Array.isArray(base.trick)
+          ? base.trick
+          : Array.isArray(global.trick)
+          ? global.trick
+          : [],
+        pendingWinner: base.pendingWinner ?? global.pendingWinner ?? null,
         tricksNS: Number(base.tricksNS ?? global.tricksNS ?? 0) || 0,
         tricksEW: Number(base.tricksEW ?? global.tricksEW ?? 0) || 0,
         finalizedTrickNumbers: Array.isArray(base.finalizedTrickNumbers)
@@ -98,13 +106,21 @@
         phase: envelope.phase,
         turn: envelope.turn,
         bidTurn: envelope.bidTurn,
-        bidCount: envelope.bidHistory.length,
+        bidCount: Array.isArray(envelope.bids) ? envelope.bids.length : 0,
+        trickCount: Array.isArray(envelope.trick) ? envelope.trick.length : 0,
+        pendingWinner: envelope.pendingWinner ? envelope.pendingWinner.trickNumber : null,
         tricksNS: envelope.tricksNS,
         tricksEW: envelope.tricksEW,
         finalizedCount: envelope.finalizedTrickNumbers.length
       });
 
-      if (reason !== "room_init" && sig === this.lastPublishedSig) {
+      const bypassDedup =
+        reason === "room_init" ||
+        reason === "deal" ||
+        reason === "finish" ||
+        reason === "board_finished";
+
+      if (!bypassDedup && sig === this.lastPublishedSig) {
         return false;
       }
 
@@ -113,9 +129,9 @@
 
       try {
         if (typeof global.stateSeq === "number") {
-          global.stateSeq = envelope.stateSeq;
+          global.stateSeq = envelope.seq;
         }
-        this.lastAppliedSeq = Math.max(this.lastAppliedSeq, envelope.stateSeq);
+        this.lastAppliedSeq = Math.max(this.lastAppliedSeq, envelope.seq);
         this.lastPublishedSig = sig;
 
         const updates = { state: envelope };
@@ -126,7 +142,7 @@
             const name =
               (global.roomState.players && global.roomState.players[s]) || "";
             if (clientId || name) {
-              seatsObj[s] = { clientId, name };
+              seatsObj[s] = { clientId, name, seat: s, locked: Boolean(clientId) };
             }
           }
           updates.seats = seatsObj;
@@ -141,14 +157,23 @@
       } finally {
         this.publishCooldownTimer = setTimeout(() => {
           this.publishing = false;
-        }, 180);
+        }, 120);
       }
     },
 
     applyRemote(cloudState, legacyApplyFn) {
       if (!cloudState || typeof cloudState !== "object") return false;
-      const seq = this.readSeq(cloudState);
+      const myClientId = global.roomState && global.roomState.clientId;
+      if (
+        cloudState.senderId &&
+        myClientId &&
+        cloudState.senderId === myClientId &&
+        cloudState.type !== "deal"
+      ) {
+        return false;
+      }
 
+      const seq = this.readSeq(cloudState);
       const boardChanged =
         cloudState.boardNum != null &&
         global.boardNum != null &&
@@ -177,7 +202,7 @@
         global.suppressRemotePublish = false;
         setTimeout(() => {
           this.applyingRemote = false;
-        }, 80);
+        }, 60);
       }
     },
 
@@ -194,7 +219,6 @@
           nextOwners[s] = entry.clientId;
           nextPlayers[s] = entry.name || currentPlayers[s] || "";
         } else if (currentOwners[s] === global.roomState.clientId) {
-          // Pertahankan kursi milik client sendiri jika snapshot seats belum lengkap
           nextOwners[s] = currentOwners[s];
           nextPlayers[s] = currentPlayers[s] || "";
         } else if (entry && entry.name) {

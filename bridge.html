@@ -562,7 +562,8 @@ function isHumanSeat(seat) {
         broadcastRoomEvent(buildSyncPayload("deal"));
         pushCloudState("deal");
       }
-      render();
+   render();
+
       if (mode === "mini") applyMiniBridgeContract();
       else if (!isHumanSeat(bidTurn) && (!roomState.code || isRoomHost())) scheduleBotBid();
     }
@@ -1181,103 +1182,104 @@ if (typeof lockSeatAndNameUi === "function") lockSeatAndNameUi();
   });
 }
 
-function connectRoom(code, isHost, seatOverride, nameOverride) {
-  const cleanCode = String(code || "").toUpperCase();
-  const isSameRoom = roomState.code === cleanCode;
-  roomState.code = cleanCode;
-  document.getElementById("roomCodeInput").value = roomState.code;
-  roomNotice = "";
+    function connectRoom(code, isHost, seatOverride, nameOverride) {
+      const cleanCode = String(code || "").toUpperCase();
+      const isSameRoom = roomState.code === cleanCode;
+      roomState.code = cleanCode;
+      document.getElementById("roomCodeInput").value = roomState.code;
+      roomNotice = "";
 
-const pref = loadMySeatPref(roomState.code);
-const typedName = (nameOverride || document.getElementById("playerNameInput")?.value || "").trim();
-const isDefaultPlaceholder = !typedName || typedName === "Pemain";
-const inputName = !isDefaultPlaceholder
-  ? typedName
-  : (pref && pref.clientId === roomState.clientId && pref.name) || "Pemain";
+      const pref = loadMySeatPref(roomState.code);
+      const typedName = (nameOverride || document.getElementById("playerNameInput")?.value || "").trim();
+      const isDefaultPlaceholder = !typedName || typedName === "Pemain";
+      const inputName = !isDefaultPlaceholder
+        ? typedName
+        : (pref && pref.clientId === roomState.clientId && pref.name) || "Pemain";
 
-const requestedSeat = seatOverride || document.getElementById("mySeatSelect")?.value || "S";
-const snap = isSameRoom ? loadRoomSnapshot(roomState.code) : null;
+      const requestedSeat = seatOverride || document.getElementById("mySeatSelect")?.value || "S";
+      const snap = isSameRoom ? loadRoomSnapshot(roomState.code) : null;
 
-if (!isSameRoom) {
-  roomState.players = { N: "", E: "", S: "", W: "" };
-  roomState.seatOwners = { N: "", E: "", S: "", W: "" };
-  roomState.seatLocked = false;
-  stateSeq = 0;
-} else if (snap) {
-  applySnapshotFromRemote(snap);
-}
-
-const ownersNow = roomState.seatOwners || {};
-const existingSeat = SEATS.find((s) => ownersNow[s] === roomState.clientId);
-const occupiedCount = SEATS.filter((s) => Boolean(ownersNow[s])).length;
-
-let finalSeat = requestedSeat;
-if (existingSeat) {
-  finalSeat = existingSeat;
-  roomState.seatLocked = true;
-} else if (occupiedCount >= 4) {
-  roomState.seatLocked = false;
-  roomNotice = "Room penuh";
-  if (typeof lockSeatAndNameUi === "function") lockSeatAndNameUi();
-  if (typeof scheduleRender === "function") scheduleRender();
-  return;
-} else {
-  const seatOwner = ownersNow[requestedSeat];
-  if (seatOwner && seatOwner !== roomState.clientId) {
-    roomNotice = `Kursi ${requestedSeat} sudah terisi. Pilih kursi kosong lalu klik Masuk Room.`;
-    roomState.seatLocked = false;
-    if (typeof lockSeatAndNameUi === "function") lockSeatAndNameUi();
-    if (typeof scheduleRender === "function") scheduleRender();
-    return;
-  }
- 
-  roomState.mySeat = finalSeat;
-  document.getElementById("playerNameInput").value = inputName;
-
-  if (roomState.channel) roomState.channel.close();
-  if ("BroadcastChannel" in window) {
-    roomState.channel = new BroadcastChannel("nusantara_bridge_" + roomState.code);
-    roomState.channel.onmessage = (ev) => {
-      const d = ev.data || {};
-      if (d.room !== roomState.code || d.senderId === roomState.clientId) return;
-      if (d.type === "deal" || d.type === "sync") {
-        applySnapshotFromRemote(d);
-        render();
-        if (phase === "bidding" && !isHumanSeat(bidTurn) && isRoomHost()) scheduleBotBid();
-        if (phase === "playing" && contract && !pendingWinner && trick.length === 4) resolveTrick(true);
-        if (phase === "playing" && contract && !pendingWinner && !isHumanControlledSeat(turn) && !isHumanSeat(turn) && isRoomHost()) scheduleBotPlay();
-      } else if (d.type === "bid") {
-        submitBid(d.seat, d.level, d.suit, d.action, true);
-      } else if (d.type === "play" && d.card) {
-        if (d.state) { applySnapshotFromRemote(d.state); render(); return; }
-        const idx = hands[d.seat].findIndex(c => c.suit === d.card.suit && c.rank === d.card.rank);
-        if (idx >= 0) playCard(d.seat, idx, true);
+      if (!isSameRoom) {
+        roomState.players = { N: "", E: "", S: "", W: "" };
+        roomState.seatOwners = { N: "", E: "", S: "", W: "" };
+        roomState.seatLocked = false;
+        stateSeq = 0;
+      } else if (snap) {
+        applySnapshotFromRemote(snap);
       }
-    };
-  }
 
-  if (isHost && !snap) {
-    roomState.hostSeat = finalSeat;
-    roomState.players[finalSeat] = inputName;
-    roomState.seatOwners[finalSeat] = roomState.clientId;
-    roomState.seatLocked = true;
-    saveMySeatPref(roomState.code, finalSeat, inputName);
-    dealBoard(false);
-  }
+      const ownersNow = roomState.seatOwners || {};
+      const existingSeat = SEATS.find((s) => ownersNow[s] === roomState.clientId);
+      const occupiedCount = SEATS.filter((s) => Boolean(ownersNow[s])).length;
 
-  attachFirebaseRoom(roomState.code, isHost, finalSeat, inputName);
+      let finalSeat = requestedSeat;
+      if (existingSeat) {
+        finalSeat = existingSeat;
+        roomState.seatLocked = true;
+      } else if (occupiedCount >= 4) {
+        roomState.seatLocked = false;
+        roomNotice = "Room penuh";
+        if (typeof lockSeatAndNameUi === "function") lockSeatAndNameUi();
+        scheduleRender();
+        return;
+      } else {
+        const seatOwner = ownersNow[requestedSeat];
+        if (seatOwner && seatOwner !== roomState.clientId) {
+          roomNotice = `Kursi ${requestedSeat} sudah terisi. Pilih kursi kosong lalu klik Masuk Room.`;
+          roomState.seatLocked = false;
+          if (typeof lockSeatAndNameUi === "function") lockSeatAndNameUi();
+          scheduleRender();
+          return;
+        }
+      }
 
-  const inviteUrl = new URL(window.location.href);
-  inviteUrl.searchParams.set("room", roomState.code);
-  inviteUrl.searchParams.set("boards", String(maxBoards));
-  inviteUrl.searchParams.delete("seat");
-  inviteUrl.searchParams.delete("name");
-  document.getElementById("waInviteLink").href =
-    `https://wa.me/?text=${encodeURIComponent(`Yuk main Bridge 4 pemain (${maxBoards} Board)! Kode Room: ${roomState.code}\n${inviteUrl.toString()}`)}`;
-  renderRoomChips();
-  render();
-}
- 
+      roomState.mySeat = finalSeat;
+      document.getElementById("playerNameInput").value = inputName;
+
+      if (roomState.channel) roomState.channel.close();
+      if ("BroadcastChannel" in window) {
+        roomState.channel = new BroadcastChannel("nusantara_bridge_" + roomState.code);
+        roomState.channel.onmessage = (ev) => {
+          const d = ev.data || {};
+          if (d.room !== roomState.code || d.senderId === roomState.clientId) return;
+          if (d.type === "deal" || d.type === "sync") {
+            applySnapshotFromRemote(d);
+            render();
+            if (phase === "bidding" && !isHumanSeat(bidTurn) && isRoomHost()) scheduleBotBid();
+            if (phase === "playing" && contract && !pendingWinner && trick.length === 4) resolveTrick(true);
+            if (phase === "playing" && contract && !pendingWinner && !isHumanControlledSeat(turn) && !isHumanSeat(turn) && isRoomHost()) scheduleBotPlay();
+          } else if (d.type === "bid") {
+            submitBid(d.seat, d.level, d.suit, d.action, true);
+          } else if (d.type === "play" && d.card) {
+            if (d.state) { applySnapshotFromRemote(d.state); render(); return; }
+            const idx = hands[d.seat].findIndex(c => c.suit === d.card.suit && c.rank === d.card.rank);
+            if (idx >= 0) playCard(d.seat, idx, true);
+          }
+        };
+      }
+
+      if (isHost && !snap) {
+        roomState.hostSeat = finalSeat;
+        roomState.players[finalSeat] = inputName;
+        roomState.seatOwners[finalSeat] = roomState.clientId;
+        roomState.seatLocked = true;
+        saveMySeatPref(roomState.code, finalSeat, inputName);
+        dealBoard(false);
+      }
+
+      attachFirebaseRoom(roomState.code, isHost, finalSeat, inputName);
+
+      const inviteUrl = new URL(window.location.href);
+      inviteUrl.searchParams.set("room", roomState.code);
+      inviteUrl.searchParams.set("boards", String(maxBoards));
+      inviteUrl.searchParams.delete("seat");
+      inviteUrl.searchParams.delete("name");
+      document.getElementById("waInviteLink").href =
+        `https://wa.me/?text=${encodeURIComponent(`Yuk main Bridge 4 pemain (${maxBoards} Board)! Kode Room: ${roomState.code}\n${inviteUrl.toString()}`)}`;
+      renderRoomChips();
+      render();
+    }
+
     function render() {
       document.getElementById("boardNum").textContent = Math.min(boardNum, maxBoards);
       document.getElementById("maxBoardsLabel").textContent = maxBoards;
@@ -1348,36 +1350,39 @@ if (existingSeat) {
       holdBtn.textContent = `Tahan Trik: ${holdTrick ? "ON" : "OFF"}`; holdBtn.className = holdTrick ? "active-toggle" : "";
       renderRoomChips(); renderBidControls();
     }
-let renderRafId = null;
-function scheduleRender() {
-  if (renderRafId) return;
-  renderRafId = requestAnimationFrame(() => {
-    renderRafId = null;
-    if (typeof render === "function") render();
-  });
-}
+    window.render = render;
 
-function forceRunBotNow() {
-  if (typeof botTimerId !== "undefined" && botTimerId) {
-    clearTimeout(botTimerId);
-    botTimerId = null;
-  }
-  if (typeof botBusy !== "undefined") botBusy = false;
-  if (window.BridgeSync) {
-    window.BridgeSync.publishing = false;
-    window.BridgeSync.applyingRemote = false;
-  }
+    let renderRafId = null;
+    function scheduleRender() {
+      if (renderRafId) return;
+      renderRafId = requestAnimationFrame(() => {
+        renderRafId = null;
+        if (typeof render === "function") render();
+      });
+    }
 
-  if (roomState.phase === "bidding" && typeof runBotBidStep === "function") {
-    runBotBidStep();
-  } else if (typeof runBotPlayStep === "function") {
-    runBotPlayStep();
-  } else if (typeof kickBotTurnIfNeeded === "function") {
-    kickBotTurnIfNeeded();
-  }
+    function forceRunBotNow() {
+      if (typeof botTimerId !== "undefined" && botTimerId) {
+        clearTimeout(botTimerId);
+        botTimerId = null;
+      }
+      if (typeof botBusy !== "undefined") botBusy = false;
+      if (window.BridgeSync) {
+        window.BridgeSync.publishing = false;
+        window.BridgeSync.applyingRemote = false;
+      }
 
-  scheduleRender();
-}
+      if (phase === "bidding" && typeof runBotBidStep === "function") {
+        runBotBidStep();
+      } else if (typeof runBotPlayStep === "function") {
+        runBotPlayStep();
+      } else if (typeof kickBotTurnIfNeeded === "function") {
+        kickBotTurnIfNeeded();
+      }
+
+      scheduleRender();
+    }
+
     document.getElementById("boardCountSelect").onchange = (e) => { maxBoards = Number(e.target.value) || 16; boardNum = 1; matchFinished = false; totalNS = 0; totalEW = 0; scoreLogEntries = []; renderScoreLog(); dealBoard(); };
     document.getElementById("modeSelect").onchange = (e) => { mode = e.target.value; boardNum = 1; matchFinished = false; totalNS = 0; totalEW = 0; scoreLogEntries = []; renderScoreLog(); dealBoard(); };
     document.getElementById("bidBtn").onclick = () => submitBid(bidTurn, selectedLevel, selectedSuit, "bid");
@@ -1385,8 +1390,8 @@ function forceRunBotNow() {
     document.getElementById("dblBtn").onclick = () => submitBid(bidTurn, null, null, "dbl");
     document.getElementById("rdblBtn").onclick = () => submitBid(bidTurn, null, null, "rdbl");
     document.getElementById("holdTrickBtn").onclick = () => { holdTrick = !holdTrick; if (!holdTrick && pendingWinner) { clearTimers(); resolveTimer = setTimeout(() => { resolveTimer = null; finalizeTrick(false); }, 900); } render(); };
-document.getElementById("kickBotBtn").onclick = () => { forceRunBotNow(); };  
-document.getElementById("newBoardBtn").onclick = () => {
+    document.getElementById("kickBotBtn").onclick = () => { forceRunBotNow(); };
+    document.getElementById("newBoardBtn").onclick = () => {
       if (roomState.code && !isRoomHost()) return;
       if (matchFinished) { boardNum = 1; matchFinished = false; totalNS = 0; totalEW = 0; scoreLogEntries = []; renderScoreLog(); } else boardNum += 1;
       dealBoard();
@@ -1421,65 +1426,45 @@ document.getElementById("newBoardBtn").onclick = () => {
     } else {
       dealBoard();
     }
-}
-    // ============================================================================
-// BAGIAN 2: HOOK AKTIVASI (TEMPEL DI RUANG KOSONG AKHIR <script>)
-// ============================================================================
-(function wireBridgeSyncOnce() {
-  if (!window.BridgeSync || window.__bridgeSyncWired) return;
-  window.__bridgeSyncWired = true;
 
-  const origPushCloudState =
-    typeof pushCloudState === "function" ? pushCloudState.bind(window) : null;
-  const origApplySnapshot =
-    typeof applySnapshotFromRemote === "function"
-      ? applySnapshotFromRemote.bind(window)
-      : null;
-  const origBuildSync =
-    typeof buildSyncPayload === "function" ? buildSyncPayload.bind(window) : null;
-  const origAttachFirebaseRoom =
-    typeof attachFirebaseRoom === "function"
-      ? attachFirebaseRoom.bind(window)
-      : null;
+    (function wireBridgeSyncOnce() {
+      if (!window.BridgeSync || window.__bridgeSyncWired) return;
+      window.__bridgeSyncWired = true;
 
-  if (origPushCloudState) {
-    window.pushCloudState = function patchedPushCloudState(reason = "sync") {
-      if (window.fbRoomRef && window.roomState && window.roomState.code) {
-        const ok = window.BridgeSync.publish(
-          reason,
-          origPushCloudState,
-          origBuildSync
-        );
-        if (ok) return;
+      const origPushCloudState =
+        typeof pushCloudState === "function" ? pushCloudState.bind(window) : null;
+      const origBuildSync =
+        typeof buildSyncPayload === "function" ? buildSyncPayload.bind(window) : null;
+      const origAttachFirebaseRoom =
+        typeof attachFirebaseRoom === "function"
+          ? attachFirebaseRoom.bind(window)
+          : null;
+
+      if (origPushCloudState) {
+        window.pushCloudState = function patchedPushCloudState(reason = "sync") {
+          if (window.fbRoomRef && window.roomState && window.roomState.code) {
+            const ok = window.BridgeSync.publish(
+              reason,
+              origPushCloudState,
+              origBuildSync
+            );
+            if (ok) return;
+          }
+          return origPushCloudState(reason);
+        };
       }
-      return origPushCloudState(reason);
-    };
-  }
 
-  if (origAttachFirebaseRoom) {
-    window.attachFirebaseRoom = function patchedAttachFirebaseRoom(
-      code,
-      isHost,
-      finalSeat,
-      finalName
-    ) {
-      const res = origAttachFirebaseRoom(code, isHost, finalSeat, finalName);
-      setTimeout(() => {
-        // if (window.fbRoomRef) {
-        //   window.BridgeSync.attach(
-        //     window.fbRoomRef,
-        //     code,
-        //     isHost,
-        //     origApplySnapshot,
-        //     origPushCloudState,
-        //     origBuildSync
-        //   );
-        // }
-      }, 150);
-      return res;
-    };
-  }
-})();
+      if (origAttachFirebaseRoom) {
+        window.attachFirebaseRoom = function patchedAttachFirebaseRoom(
+          code,
+          isHost,
+          finalSeat,
+          finalName
+        ) {
+          return origAttachFirebaseRoom(code, isHost, finalSeat, finalName);
+        };
+      }
+    })();
   </script>
 </body>
 </html>
