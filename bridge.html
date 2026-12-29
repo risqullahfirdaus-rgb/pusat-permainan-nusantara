@@ -940,6 +940,91 @@ if (!allowed.some((c) => c.suit === card.suit && c.rank === card.rank)) return;
       if (fbRoomRef) { fbRoomRef.off(); fbRoomRef = null; }
       fbOnline = false;
     }
+function getOccupiedSeatCount(seatsObj) {
+  if (!seatsObj || typeof seatsObj !== "object") return 0;
+  return SEATS.filter((s) => seatsObj[s] && seatsObj[s].clientId).length;
+}
+
+function syncSeatUiLock(isLocked, isFull) {
+  const nameEl = document.getElementById("playerNameInput");
+  const seatEl = document.getElementById("mySeatSelect");
+  const joinBtn = document.getElementById("joinRoomBtn");
+  const noticeEl = document.getElementById("roomNotice");
+
+  if (isFull) {
+    if (nameEl) nameEl.disabled = true;
+    if (seatEl) seatEl.disabled = true;
+    if (joinBtn) joinBtn.disabled = true;
+    if (noticeEl) noticeEl.textContent = "Room penuh";
+    return;
+  }
+
+  if (nameEl) nameEl.disabled = Boolean(isLocked);
+  if (seatEl) seatEl.disabled = Boolean(isLocked);
+  if (seatEl && roomState.mySeat) seatEl.value = roomState.mySeat;
+
+  if (seatEl) {
+    for (const opt of seatEl.options) {
+      const owner = roomState.seatOwners && roomState.seatOwners[opt.value];
+      opt.disabled = Boolean(owner && owner !== roomState.clientId);
+    }
+  }
+}
+
+async function claimSeatAtomic(roomRef, seat, playerName) {
+  const cleanName = (playerName || "").trim();
+  if (!cleanName) {
+    alert("Isi nama dulu sebelum masuk room.");
+    return { ok: false, reason: "NO_NAME" };
+  }
+  if (!SEATS.includes(seat)) {
+    return { ok: false, reason: "INVALID_SEAT" };
+  }
+
+  const snap = await roomRef.child("seats").once("value");
+  const latestSeats = snap.val() || {};
+  const existingSeatForMe = SEATS.find(
+    (s) => latestSeats[s] && latestSeats[s].clientId === roomState.clientId
+  );
+
+  // Aturan 4: sudah punya kursi & di-refresh -> tetap kunci kursi yang sama
+  if (existingSeatForMe) {
+    seat = existingSeatForMe;
+  } else if (getOccupiedSeatCount(latestSeats) >= 4) {
+    // Aturan 5: 4 pemain sudah masuk -> Room penuh
+    syncSeatUiLock(true, true);
+    alert("Room penuh");
+    return { ok: false, reason: "ROOM_FULL" };
+  }
+
+  const seatRef = roomRef.child("seats/" + seat);
+  const txResult = await seatRef.transaction((curr) => {
+    // Aturan 3: siapa yang duluan menang transaction yang dapat
+    if (curr && curr.clientId && curr.clientId !== roomState.clientId) {
+      return;
+    }
+    return {
+      clientId: roomState.clientId,
+      name: cleanName,
+      seat,
+      locked: true,
+      updatedAt: Date.now()
+    };
+  });
+
+  if (!txResult.committed) {
+    alert("Kursi sudah diambil pemain lain. Pilih kursi kosong.");
+    return { ok: false, reason: "SEAT_TAKEN" };
+  }
+
+  roomState.mySeat = seat;
+  roomState.seatLocked = true;
+  roomState.seatOwners[seat] = roomState.clientId;
+  roomState.players[seat] = cleanName;
+  saveMySeatPref(roomState.code, seat, cleanName);
+  syncSeatUiLock(true, false);
+  return { ok: true, seat };
+}
 
    function attachFirebaseRoom(code, isHost, finalSeat, finalName) {
   detachFirebaseRoom();
@@ -1217,7 +1302,36 @@ const requestedSeat = seatOverride || document.getElementById("mySeatSelect").va
       holdBtn.textContent = `Tahan Trik: ${holdTrick ? "ON" : "OFF"}`; holdBtn.className = holdTrick ? "active-toggle" : "";
       renderRoomChips(); renderBidControls();
     }
+let renderRafId = null;
+function scheduleRender() {
+  if (renderRafId) return;
+  renderRafId = requestAnimationFrame(() => {
+    renderRafId = null;
+    if (typeof render === "function") render();
+  });
+}
 
+function forceRunBotNow() {
+  if (typeof botTimerId !== "undefined" && botTimerId) {
+    clearTimeout(botTimerId);
+    botTimerId = null;
+  }
+  if (typeof botBusy !== "undefined") botBusy = false;
+  if (window.BridgeSync) {
+    window.BridgeSync.publishing = false;
+    window.BridgeSync.applyingRemote = false;
+  }
+
+  if (roomState.phase === "bidding" && typeof runBotBidStep === "function") {
+    runBotBidStep();
+  } else if (typeof runBotPlayStep === "function") {
+    runBotPlayStep();
+  } else if (typeof kickBotTurnIfNeeded === "function") {
+    kickBotTurnIfNeeded();
+  }
+
+  scheduleRender();
+}
     document.getElementById("boardCountSelect").onchange = (e) => { maxBoards = Number(e.target.value) || 16; boardNum = 1; matchFinished = false; totalNS = 0; totalEW = 0; scoreLogEntries = []; renderScoreLog(); dealBoard(); };
     document.getElementById("modeSelect").onchange = (e) => { mode = e.target.value; boardNum = 1; matchFinished = false; totalNS = 0; totalEW = 0; scoreLogEntries = []; renderScoreLog(); dealBoard(); };
     document.getElementById("bidBtn").onclick = () => submitBid(bidTurn, selectedLevel, selectedSuit, "bid");
@@ -1225,8 +1339,8 @@ const requestedSeat = seatOverride || document.getElementById("mySeatSelect").va
     document.getElementById("dblBtn").onclick = () => submitBid(bidTurn, null, null, "dbl");
     document.getElementById("rdblBtn").onclick = () => submitBid(bidTurn, null, null, "rdbl");
     document.getElementById("holdTrickBtn").onclick = () => { holdTrick = !holdTrick; if (!holdTrick && pendingWinner) { clearTimers(); resolveTimer = setTimeout(() => { resolveTimer = null; finalizeTrick(false); }, 900); } render(); };
-    document.getElementById("kickBotBtn").onclick = () => { if (pendingWinner) { finalizeTrick(false); return; } busy = false; if (phase === "bidding" && !isHumanSeat(bidTurn)) scheduleBotBid(); else if (phase === "playing" && contract && !isHumanControlledSeat(turn) && !isHumanSeat(turn)) scheduleBotPlay(); };
-    document.getElementById("newBoardBtn").onclick = () => {
+document.getElementById("kickBotBtn").onclick = () => { forceRunBotNow(); };  
+document.getElementById("newBoardBtn").onclick = () => {
       if (roomState.code && !isRoomHost()) return;
       if (matchFinished) { boardNum = 1; matchFinished = false; totalNS = 0; totalEW = 0; scoreLogEntries = []; renderScoreLog(); } else boardNum += 1;
       dealBoard();
