@@ -23,13 +23,14 @@
       return Number(state.seq ?? state.stateSeq ?? state.revision ?? 0) || 0;
     },
 
-    buildEnvelope(reason, legacyPayload) {
+        buildEnvelope(reason, legacyPayload) {
       const base =
         legacyPayload && typeof legacyPayload === "object"
           ? { ...legacyPayload }
           : {};
 
-      const baseSeq = Number(base.seq ?? base.stateSeq ?? global.stateSeq ?? 0) || 0;
+      const baseSeq =
+        Number(base.seq ?? base.stateSeq ?? global.stateSeq ?? 0) || 0;
       const nextSeq = Math.max(this.lastAppliedSeq + 1, baseSeq + 1, baseSeq);
       const bidsArr = Array.isArray(base.bids)
         ? base.bids
@@ -41,6 +42,10 @@
         ...base,
         type: base.type || "sync",
         reason: reason || "sync",
+        senderId:
+          base.senderId ??
+          (global.roomState && global.roomState.clientId) ??
+          null,
         seq: nextSeq,
         stateSeq: nextSeq,
         updatedAt: Date.now(),
@@ -93,13 +98,17 @@
       }, delayMs);
     },
 
-    publish(reason, legacyPushFn, legacyBuildFn) {
+        publish(reason, legacyPushFn, legacyBuildFn) {
       if (!this.ref || this.publishing || this.applyingRemote) return false;
       if (global.suppressRemotePublish === true) return false;
 
       const rawPayload =
         typeof legacyBuildFn === "function" ? legacyBuildFn("sync") : null;
       const envelope = this.buildEnvelope(reason, rawPayload);
+      const lastBid =
+        Array.isArray(envelope.bids) && envelope.bids.length
+          ? envelope.bids[envelope.bids.length - 1]
+          : null;
 
       const sig = JSON.stringify({
         boardNum: envelope.boardNum,
@@ -107,8 +116,11 @@
         turn: envelope.turn,
         bidTurn: envelope.bidTurn,
         bidCount: Array.isArray(envelope.bids) ? envelope.bids.length : 0,
+        lastBid,
         trickCount: Array.isArray(envelope.trick) ? envelope.trick.length : 0,
-        pendingWinner: envelope.pendingWinner ? envelope.pendingWinner.trickNumber : null,
+        pendingWinner: envelope.pendingWinner
+          ? envelope.pendingWinner.trickNumber
+          : null,
         tricksNS: envelope.tricksNS,
         tricksEW: envelope.tricksEW,
         finalizedCount: envelope.finalizedTrickNumbers.length
@@ -117,6 +129,9 @@
       const bypassDedup =
         reason === "room_init" ||
         reason === "deal" ||
+        reason === "bid_turn" ||
+        reason === "contract" ||
+        reason === "play" ||
         reason === "finish" ||
         reason === "board_finished";
 
@@ -142,7 +157,12 @@
             const name =
               (global.roomState.players && global.roomState.players[s]) || "";
             if (clientId || name) {
-              seatsObj[s] = { clientId, name, seat: s, locked: Boolean(clientId) };
+              seatsObj[s] = {
+                clientId,
+                name,
+                seat: s,
+                locked: Boolean(clientId)
+              };
             }
           }
           updates.seats = seatsObj;
@@ -157,29 +177,28 @@
       } finally {
         this.publishCooldownTimer = setTimeout(() => {
           this.publishing = false;
-        }, 120);
+        }, 90);
       }
     },
 
-    applyRemote(cloudState, legacyApplyFn) {
+        applyRemote(cloudState, legacyApplyFn) {
       if (!cloudState || typeof cloudState !== "object") return false;
-      const myClientId = global.roomState && global.roomState.clientId;
-      if (
-        cloudState.senderId &&
-        myClientId &&
-        cloudState.senderId === myClientId &&
-        cloudState.type !== "deal"
-      ) {
-        return false;
-      }
-
       const seq = this.readSeq(cloudState);
       const boardChanged =
         cloudState.boardNum != null &&
         global.boardNum != null &&
         cloudState.boardNum !== global.boardNum;
+      const bidsLenRemote = Array.isArray(cloudState.bids)
+        ? cloudState.bids.length
+        : 0;
+      const bidsLenLocal = Array.isArray(global.bids) ? global.bids.length : 0;
 
-      if (!boardChanged && seq > 0 && seq < this.lastAppliedSeq) {
+      if (
+        !boardChanged &&
+        bidsLenRemote <= bidsLenLocal &&
+        seq > 0 &&
+        seq < this.lastAppliedSeq
+      ) {
         return false;
       }
 
@@ -196,13 +215,13 @@
           }
         }
         this.scheduleRender();
-        this.scheduleBotKick(220);
+        this.scheduleBotKick(200);
         return true;
       } finally {
         global.suppressRemotePublish = false;
         setTimeout(() => {
           this.applyingRemote = false;
-        }, 60);
+        }, 50);
       }
     },
 
