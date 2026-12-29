@@ -177,7 +177,7 @@
       }
       this.ref = null;
       this.handler = null;
-    }
+    },
   
   publishBotSafe(reason = "bot_sync") {
       clearTimeout(this._botTimer);
