@@ -431,11 +431,16 @@ function isHumanSeat(seat) {
     }
 
     function pushCloudState(type = "sync") {
-      if (suppressRemotePublish || !roomState.code) return;
-      if (fbDb && fbRoomRef) {
-       fbRoomRef.child("state").set(buildSyncPayload(type)).catch((e) => console.error("Firebase set error:", e));
-      }
-    }
+  if (!roomState.code) return;
+  if (suppressRemotePublish && type !== "phase_playing") return;
+  if (fbDb && fbRoomRef) {
+    const payload = buildSyncPayload(type);
+    payload.seq = (Number(roomState.seq) || 0) + 1;
+    roomState.seq = payload.seq;
+    fbRoomRef.child("state").set(payload).catch((e) => console.error("Firebase set error:", e));
+  }
+}
+
     function saveRoomSnapshot() {
       if (!roomState.code) return;
       try {
