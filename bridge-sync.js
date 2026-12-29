@@ -23,7 +23,7 @@
       return Number(state.seq ?? state.stateSeq ?? state.revision ?? 0) || 0;
     },
 
-        buildEnvelope(reason, legacyPayload) {
+    buildEnvelope(reason, legacyPayload) {
       const base =
         legacyPayload && typeof legacyPayload === "object"
           ? { ...legacyPayload }
@@ -38,10 +38,16 @@
         ? global.bids
         : [];
 
+      const revealed =
+        typeof base.cardsRevealed === "boolean"
+          ? base.cardsRevealed
+          : Boolean(global.cardsRevealed);
+
       return {
         ...base,
         type: base.type || "sync",
         reason: reason || "sync",
+        cardsRevealed: revealed,
         senderId:
           base.senderId ??
           (global.roomState && global.roomState.clientId) ??
@@ -98,9 +104,12 @@
       }, delayMs);
     },
 
-        publish(reason, legacyPushFn, legacyBuildFn) {
-      if (!this.ref || this.publishing || this.applyingRemote) return false;
-      if (global.suppressRemotePublish === true) return false;
+    publish(reason, legacyPushFn, legacyBuildFn) {
+      const targetRef = this.ref || global.fbRoomRef;
+      if (!targetRef || this.publishing || this.applyingRemote) return false;
+      if (global.suppressRemotePublish === true && reason !== "phase_playing") {
+        return false;
+      }
 
       const rawPayload =
         typeof legacyBuildFn === "function" ? legacyBuildFn("sync") : null;
@@ -112,6 +121,7 @@
 
       const sig = JSON.stringify({
         boardNum: envelope.boardNum,
+        cardsRevealed: envelope.cardsRevealed,
         phase: envelope.phase,
         turn: envelope.turn,
         bidTurn: envelope.bidTurn,
@@ -129,8 +139,10 @@
       const bypassDedup =
         reason === "room_init" ||
         reason === "deal" ||
+        reason === "start_board" ||
         reason === "bid_turn" ||
         reason === "contract" ||
+        reason === "phase_playing" ||
         reason === "play" ||
         reason === "finish" ||
         reason === "board_finished";
@@ -149,27 +161,9 @@
         this.lastAppliedSeq = Math.max(this.lastAppliedSeq, envelope.seq);
         this.lastPublishedSig = sig;
 
-        const updates = { state: envelope };
-        if (global.roomState && global.roomState.seatOwners && global.SEATS) {
-          const seatsObj = {};
-          for (const s of global.SEATS) {
-            const clientId = global.roomState.seatOwners[s] || "";
-            const name =
-              (global.roomState.players && global.roomState.players[s]) || "";
-            if (clientId || name) {
-              seatsObj[s] = {
-                clientId,
-                name,
-                seat: s,
-                locked: Boolean(clientId)
-              };
-            }
-          }
-          updates.seats = seatsObj;
-        }
-
-        if (typeof this.ref.update === "function") {
-          this.ref.update(updates);
+        // Jangan menimpa /seats di sini; kunci kursi tetap lewat transaksi seats/{seat}
+        if (typeof targetRef.child === "function") {
+          targetRef.child("state").set(envelope);
         } else if (typeof legacyPushFn === "function") {
           legacyPushFn(reason);
         }
@@ -177,32 +171,35 @@
       } finally {
         this.publishCooldownTimer = setTimeout(() => {
           this.publishing = false;
-        }, 90);
+        }, 70);
       }
     },
 
-        applyRemote(cloudState, legacyApplyFn) {
+    applyRemote(cloudState, legacyApplyFn) {
       if (!cloudState || typeof cloudState !== "object") return false;
       const seq = this.readSeq(cloudState);
       const boardChanged =
         cloudState.boardNum != null &&
         global.boardNum != null &&
         cloudState.boardNum !== global.boardNum;
+      const revealedChanged =
+        typeof cloudState.cardsRevealed === "boolean" &&
+        cloudState.cardsRevealed !== Boolean(global.cardsRevealed);
       const bidsLenRemote = Array.isArray(cloudState.bids)
         ? cloudState.bids.length
         : 0;
       const bidsLenLocal = Array.isArray(global.bids) ? global.bids.length : 0;
 
-     if (
-  !boardChanged &&
-  bidsLenRemote <= bidsLenLocal &&
-  seq > 0 &&
-  seq < this.lastAppliedSeq &&
-  cloudState.phase === global.phase
-) {
-  return false;
-}
-
+      if (
+        !boardChanged &&
+        !revealedChanged &&
+        bidsLenRemote <= bidsLenLocal &&
+        seq > 0 &&
+        seq < this.lastAppliedSeq &&
+        cloudState.phase === global.phase
+      ) {
+        return false;
+      }
 
       this.applyingRemote = true;
       global.suppressRemotePublish = true;
@@ -217,13 +214,13 @@
           }
         }
         this.scheduleRender();
-        this.scheduleBotKick(200);
+        this.scheduleBotKick(180);
         return true;
       } finally {
         global.suppressRemotePublish = false;
         setTimeout(() => {
           this.applyingRemote = false;
-        }, 50);
+        }, 40);
       }
     },
 
@@ -293,11 +290,12 @@
       clearTimeout(this._botTimer);
       this._botTimer = setTimeout(() => {
         this._botTimer = null;
-        if (!this.ref || this.publishing || this.applyingRemote) return;
+        const targetRef = this.ref || global.fbRoomRef;
+        if (!targetRef || this.publishing || this.applyingRemote) return;
         if (typeof global.pushCloudState === "function") {
           global.pushCloudState(reason);
         }
-      }, 220);
+      }, 200);
     }
   };
 

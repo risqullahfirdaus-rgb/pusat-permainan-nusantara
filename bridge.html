@@ -64,6 +64,7 @@
     .seat-slots { display: flex; flex-wrap: wrap; gap: 4px; align-items: center; }
     .seat-chip { padding: 2px 7px; border-radius: 999px; background: #182032; border: 1px solid rgba(212, 175, 55, 0.4); font-size: 0.72rem; }
     .seat-chip.taken { background: rgba(34, 197, 94, 0.18); border-color: #22c55e; color: #dcfce7; font-weight: 700; }
+    .room-notice { color: #fde047; font-weight: 700; font-size: 0.76rem; }
 
     .status {
       background: rgba(212, 175, 55, 0.12); border: 1px solid rgba(212, 175, 55, 0.35);
@@ -212,7 +213,7 @@
       </select>
       <select id="modeSelect" title="Mode Permainan">
         <option value="bridge">Bridge (Standar 4 Kartu)</option>
-        <option value="mini">Mini Bridge (HCP &amp; Distribusi)</option>
+        <option value="mini">Mini Bridge (HCP & Distribusi)</option>
       </select>
     </div>
     <div style="display:flex;align-items:center;gap:6px;flex-wrap:wrap;">
@@ -239,6 +240,7 @@
       <a id="waInviteLink" href="#" target="_blank" rel="noopener" style="background:#14532d;border-color:#22c55e;color:#dcfce7;font-weight:600;">Undang WA</a>
     </div>
     <div class="seat-slots" id="roomSeatChips"></div>
+    <span class="room-notice" id="roomNotice"></span>
   </div>
 
   <div class="status" id="statusBar">Memuat...</div>
@@ -264,7 +266,7 @@
 
     <aside class="sidebar">
       <div class="side-card">
-        <div class="side-title">Kontrak &amp; Vulnerability</div>
+        <div class="side-title">Kontrak & Vulnerability</div>
         <div class="vul-badges" id="vulBadges"></div>
         <div style="font-size:0.84rem;color:#fff;font-weight:700;" id="contractInfo">Fase Bidding</div>
         <div style="font-size:0.78rem;color:#cbd5e1;" id="trickCountInfo">Trik US/NS: 0 • BT/EW: 0</div>
@@ -350,6 +352,7 @@
       channel: null
     };
     let mode = "bridge", maxBoards = 16, boardNum = 1, matchFinished = false, phase = "bidding";
+    let cardsRevealed = false;
     let hands = { N: [], E: [], S: [], W: [] }, boardHcp = { N: 0, E: 0, S: 0, W: 0 };
     let dealer = "N", bidTurn = "N", bids = [], passStreak = 0, dblState = 0, contract = null;
     let turn = "N", leadSuit = null, openingLeadDone = false, trick = [], lastTrickInfo = null;
@@ -395,28 +398,22 @@
       return out;
     }
 
-   function isSeatOccupied(seat, playersObj = roomState.players, ownersObj = roomState.seatOwners) {
-  const owner = String(ownersObj?.[seat] || "").trim();
-  const name = String(playersObj?.[seat] || "").trim();
-  return Boolean(owner) || (Boolean(name) && name.toLowerCase() !== "bot");
-}
-
-function getSeatOwner(seat) {
-  return String(roomState.seatOwners?.[seat] || "").trim();
-}
-
-function countOccupiedSeats(playersObj = roomState.players, ownersObj = roomState.seatOwners) {
-  return SEATS.filter(s => isSeatOccupied(s, playersObj, ownersObj)).length;
-}
-
-function isHumanSeat(seat) {
-  return isSeatOccupied(seat);
-} 
+    function isSeatOccupied(seat, playersObj = roomState.players, ownersObj = roomState.seatOwners) {
+      const owner = String(ownersObj?.[seat] || "").trim();
+      const name = String(playersObj?.[seat] || "").trim();
+      return Boolean(owner) || (Boolean(name) && name.toLowerCase() !== "bot");
+    }
+    function getSeatOwner(seat) { return String(roomState.seatOwners?.[seat] || "").trim(); }
+    function countOccupiedSeats(playersObj = roomState.players, ownersObj = roomState.seatOwners) {
+      return SEATS.filter(s => isSeatOccupied(s, playersObj, ownersObj)).length;
+    }
+    function isHumanSeat(seat) { return isSeatOccupied(seat); }
 
     function buildSyncPayload(type = "sync") {
       return {
         type,
         seq: stateSeq,
+        cardsRevealed,
         senderId: roomState.clientId,
         hostSeat: roomState.hostSeat,
         players: { ...roomState.players },
@@ -431,27 +428,21 @@ function isHumanSeat(seat) {
     }
 
     function pushCloudState(type = "sync") {
-  if (!roomState.code) return;
-  if (suppressRemotePublish && type !== "phase_playing") return;
-  if (fbDb && fbRoomRef) {
-    const payload = buildSyncPayload(type);
-    payload.seq = (Number(roomState.seq) || 0) + 1;
-    roomState.seq = payload.seq;
-    fbRoomRef.child("state").set(payload).catch((e) => console.error("Firebase set error:", e));
-  }
-}
+      if (!roomState.code) return;
+      if (suppressRemotePublish && type !== "phase_playing") return;
+      if (fbDb && fbRoomRef) {
+        stateSeq = (Number(stateSeq) || 0) + 1;
+        const payload = buildSyncPayload(type);
+        fbRoomRef.child("state").set(payload).catch((e) => console.error("Firebase set error:", e));
+      }
+    }
 
     function saveRoomSnapshot() {
       if (!roomState.code) return;
-      try {
-        localStorage.setItem(roomStorageKey(roomState.code), JSON.stringify({ code: roomState.code, ...buildSyncPayload("sync") }));
-      } catch {}
+      try { localStorage.setItem(roomStorageKey(roomState.code), JSON.stringify({ code: roomState.code, ...buildSyncPayload("sync") })); } catch {}
     }
     function loadRoomSnapshot(code) {
-      try {
-        const raw = localStorage.getItem(roomStorageKey(code));
-        return raw ? JSON.parse(raw) : null;
-      } catch { return null; }
+      try { const raw = localStorage.getItem(roomStorageKey(code)); return raw ? JSON.parse(raw) : null; } catch { return null; }
     }
     function saveMySeatPref(code, seat, name) {
       try {
@@ -461,16 +452,10 @@ function isHumanSeat(seat) {
       } catch {}
     }
     function loadMySeatPref(code) {
-      try {
-        const raw = localStorage.getItem("nusantara_bridge_me_" + String(code || "").toUpperCase());
-        return raw ? JSON.parse(raw) : null;
-      } catch { return null; }
+      try { const raw = localStorage.getItem("nusantara_bridge_me_" + String(code || "").toUpperCase()); return raw ? JSON.parse(raw) : null; } catch { return null; }
     }
 
-    function isRoomHost() {
-      if (!roomState.code) return true;
-      return roomState.mySeat === roomState.hostSeat;
-    }
+    function isRoomHost() { return !roomState.code || roomState.mySeat === roomState.hostSeat; }
     function clearTimers() {
       if (botTimer) { clearTimeout(botTimer); botTimer = null; }
       if (resolveTimer) { clearTimeout(resolveTimer); resolveTimer = null; }
@@ -486,14 +471,13 @@ function isHumanSeat(seat) {
       if (phase === "playing" && seat === contract.dummy) {
         return declIsHuman ? (roomState.mySeat === contract.declarer) : (mySide === declSide);
       }
-      if (!declIsHuman && seat === contract.declarer) {
-        return mySide === declSide;
-      }
+      if (!declIsHuman && seat === contract.declarer) return mySide === declSide;
       return seat === roomState.mySeat;
     }
 
     function isCardFaceUp(seat) {
       if (phase === "finished" || matchFinished) return true;
+      if (roomState.code && !cardsRevealed) return false;
       if (roomState.code) {
         if (seat === roomState.mySeat) return true;
         if (phase === "playing" && contract && openingLeadDone && seat === contract.dummy) return true;
@@ -528,7 +512,6 @@ function isHumanSeat(seat) {
       if (onClick) div.onclick = onClick;
       return div;
     }
-
     function hcp(hand) { return hand.reduce((sum, c) => sum + ({ A: 4, K: 3, Q: 2, J: 1 }[c.rank] || 0), 0); }
     function shapeCounts(hand) {
       const cnt = { "♠": 0, "♥": 0, "♦": 0, "♣": 0 };
@@ -548,14 +531,16 @@ function isHumanSeat(seat) {
     function dealBoard(fromRemote = false) {
       clearTimers();
       if (roomState.code && !isRoomHost() && !fromRemote) return;
-      if (boardNum > maxBoards) { matchFinished = true; phase = "finished"; render(); saveRoomSnapshot(); pushCloudState("finish"); return; }
+      if (boardNum > maxBoards) { matchFinished = true; phase = "finished"; scheduleRender(); saveRoomSnapshot(); pushCloudState("finish"); return; }
       const deck = createDeck();
       hands = { N: [], E: [], S: [], W: [] };
       deck.forEach((c, i) => hands[SEATS[i % 4]].push(c));
       for (const seat of SEATS) boardHcp[seat] = hcp(hands[seat]);
       const startSeat = roomState.code ? roomState.hostSeat : "N";
       dealer = SEATS[(SEATS.indexOf(startSeat) + (boardNum - 1)) % 4];
-      phase = "bidding"; bids = []; passStreak = 0; dblState = 0; contract = null;
+      phase = "bidding";
+      cardsRevealed = roomState.code ? false : true;
+      bids = []; passStreak = 0; dblState = 0; contract = null;
       bidTurn = dealer; turn = dealer; leadSuit = null; openingLeadDone = false;
       trick = []; lastTrickInfo = null; pendingWinner = null;
       tricksNS = 0; tricksEW = 0; trickMarks = { N: [], E: [], S: [], W: [] };
@@ -567,10 +552,11 @@ function isHumanSeat(seat) {
         broadcastRoomEvent(buildSyncPayload("deal"));
         pushCloudState("deal");
       }
-   render();
-
-      if (mode === "mini") applyMiniBridgeContract();
-      else if (!isHumanSeat(bidTurn) && (!roomState.code || isRoomHost())) scheduleBotBid();
+      scheduleRender();
+      if (!roomState.code) {
+        if (mode === "mini") applyMiniBridgeContract();
+        else if (!isHumanSeat(bidTurn)) scheduleBotBid();
+      }
     }
 
     function applyMiniBridgeContract() {
@@ -586,9 +572,10 @@ function isHumanSeat(seat) {
       const vul = getBoardVul(boardNum)[side];
       contract = { level, suit, declarer, dummy, isGame, dbl: 0, vul, mini: true };
       bids = [{ seat: declarer, level, suit }];
+      cardsRevealed = true;
       phase = "playing"; openingLeadDone = false; turn = nextSeat(declarer);
       stateSeq += 1;
-      sortHands(suit); render(); saveRoomSnapshot(); pushCloudState("mini");
+      sortHands(suit); scheduleRender(); saveRoomSnapshot(); pushCloudState("mini");
       if (!isHumanControlledSeat(turn) && !isHumanSeat(turn) && (!roomState.code || isRoomHost())) scheduleBotPlay();
     }
 
@@ -608,6 +595,7 @@ function isHumanSeat(seat) {
 
     function submitBid(seat, level, suit, action = "bid", fromRemote = false) {
       if (phase !== "bidding" || seat !== bidTurn || matchFinished) return;
+      if (roomState.code && !cardsRevealed) return;
       if (!fromRemote && roomState.code && seat !== roomState.mySeat) return;
       if (action === "pass") { bids.push({ seat, pass: true }); passStreak += 1; }
       else if (action === "dbl") { if (!canDouble(seat)) return; dblState = 1; bids.push({ seat, dbl: "X" }); passStreak = 0; }
@@ -630,7 +618,7 @@ function isHumanSeat(seat) {
         const isGame = (lastContractBid.suit === "NT" && target >= 9) || ((lastContractBid.suit === "♠" || lastContractBid.suit === "♥") && target >= 10) || ((lastContractBid.suit === "♦" || lastContractBid.suit === "♣") && target >= 11);
         contract = { level: lastContractBid.level, suit: lastContractBid.suit, declarer, dummy: partnerOf(declarer), isGame, dbl: dblState, vul: getBoardVul(boardNum)[side], mini: false };
         phase = "playing"; openingLeadDone = false; turn = nextSeat(declarer); busy = false;
-        sortHands(contract.suit); render(); saveRoomSnapshot();
+        sortHands(contract.suit); scheduleRender(); saveRoomSnapshot();
         if (!fromRemote) {
           broadcastRoomEvent(buildSyncPayload("sync"));
           pushCloudState("contract");
@@ -640,26 +628,26 @@ function isHumanSeat(seat) {
       }
 
       bidTurn = nextSeat(bidTurn);
-      render(); saveRoomSnapshot();
-     
-        if (!fromRemote) {
-      broadcastRoomEvent({ type: "bid", seat, level, suit, action, state: buildSyncPayload("sync") });
-      if (typeof lastCloudPushAt === "number") lastCloudPushAt = 0;
-      if (roomState.code && typeof pushCloudState === "function") {
+      scheduleRender(); saveRoomSnapshot();
+
+      if (!fromRemote) {
+        broadcastRoomEvent({ type: "bid", seat, level, suit, action, state: buildSyncPayload("sync") });
+        if (typeof lastCloudPushAt === "number") lastCloudPushAt = 0;
+        if (roomState.code && typeof pushCloudState === "function") {
+          pushCloudState(phase !== "bidding" ? "phase_playing" : "bid_turn");
+        }
+      } else if (roomState.code && isRoomHost()) {
+        if (typeof lastCloudPushAt === "number") lastCloudPushAt = 0;
         pushCloudState(phase !== "bidding" ? "phase_playing" : "bid_turn");
       }
-    } else if (roomState.code && isRoomHost()) {
-      if (typeof lastCloudPushAt === "number") lastCloudPushAt = 0;
-      pushCloudState(phase !== "bidding" ? "phase_playing" : "bid_turn");
+
+      if (!isHumanSeat(bidTurn) && (!roomState.code || isRoomHost())) scheduleBotBid();
     }
 
-    
-    }
-     if (!isHumanSeat(bidTurn) && (!roomState.code || isRoomHost())) scheduleBotBid();
-    
     function scheduleBotBid() {
       clearTimers();
       if (phase !== "bidding" || matchFinished) { busy = false; return; }
+      if (roomState.code && !cardsRevealed) { busy = false; return; }
       if (isHumanSeat(bidTurn)) { busy = false; return; }
       if (roomState.code && !isRoomHost()) { busy = false; return; }
       busy = true;
@@ -701,7 +689,7 @@ function isHumanSeat(seat) {
       if (!card || phase !== "playing" || seat !== turn || pendingWinner) return;
       if (!fromRemote && roomState.code && !isHumanControlledSeat(seat)) return;
       const allowed = legalCards(seat);
-if (!allowed.some((c) => c.suit === card.suit && c.rank === card.rank)) return;
+      if (!allowed.some((c) => c.suit === card.suit && c.rank === card.rank)) return;
       hands[seat].splice(idx, 1);
       if (!leadSuit) leadSuit = card.suit;
       if (!openingLeadDone) openingLeadDone = true;
@@ -716,7 +704,7 @@ if (!allowed.some((c) => c.suit === card.suit && c.rank === card.rank)) return;
           broadcastRoomEvent({ type: "play", seat, card, state: buildSyncPayload("sync") });
           pushCloudState("play");
         }
-        render();
+        scheduleRender();
         if (!isHumanControlledSeat(turn) && !isHumanSeat(turn) && (!roomState.code || isRoomHost())) scheduleBotPlay();
       }
     }
@@ -751,19 +739,23 @@ if (!allowed.some((c) => c.suit === card.suit && c.rank === card.rank)) return;
       return trumpWinners[0] || legal.filter(c => c.suit !== trump).sort(byValAsc)[0] || [...legal].sort(byValAsc)[0];
     }
     function kickBotTurnIfNeeded() {
-  if (phase !== "playing" || matchFinished || !contract) return;
-  if (busy || pendingWinner || trick.length >= 4) return;
-  if (isHumanControlledSeat(turn) || isHumanSeat(turn)) return;
-  if (roomState.code && !isRoomHost()) return;
-  if (typeof scheduleBotPlay === "function") scheduleBotPlay();
-}
+      if (matchFinished) return;
+      if (roomState.code && !isRoomHost()) return;
+      if (phase === "bidding" && cardsRevealed && !isHumanSeat(bidTurn) && !busy) {
+        scheduleBotBid();
+        return;
+      }
+      if (phase !== "playing" || !contract) return;
+      if (busy || pendingWinner || trick.length >= 4) return;
+      if (isHumanControlledSeat(turn) || isHumanSeat(turn)) return;
+      scheduleBotPlay();
+    }
     function scheduleBotPlay() {
       clearTimers();
       if (phase !== "playing" || !contract || pendingWinner) { busy = false; return; }
-const dummySeat = typeof oppositeSeat === "function" && contract.declarer ? oppositeSeat(contract.declarer) : null;
-const isBotDeclarerDummy = contract && !isHumanSeat(contract.declarer) && turn === dummySeat;
-if (!isBotDeclarerDummy && (isHumanControlledSeat(turn) || isHumanSeat(turn))) { busy = false; return; }
-
+      const dummySeat = contract.dummy || partnerOf(contract.declarer);
+      const isBotDeclarerDummy = contract && !isHumanSeat(contract.declarer) && turn === dummySeat;
+      if (!isBotDeclarerDummy && (isHumanControlledSeat(turn) || isHumanSeat(turn))) { busy = false; return; }
       if (roomState.code && !isRoomHost()) { busy = false; return; }
       busy = true;
       botTimer = setTimeout(() => {
@@ -776,33 +768,33 @@ if (!isBotDeclarerDummy && (isHumanControlledSeat(turn) || isHumanSeat(turn))) {
       }, 480);
     }
 
-   function finalizeTrick(fromRemote = false) {
-  if (!pendingWinner) return;
-  if (!fromRemote && roomState.code && !isRoomHost()) return;
-  const { winner, cardsSnapshot, trickNumber } = pendingWinner;
-  if (finalizedTrickNumbers.includes(trickNumber) || (tricksNS + tricksEW) >= 13) {
-    pendingWinner = null; trick = []; busy = false; render(); return;
-  }
-  finalizedTrickNumbers.push(trickNumber);
-  pendingWinner = null;
-  const winSide = SEAT_META[winner].side;
-  if (winSide === "NS") tricksNS += 1; else tricksEW += 1;
-  for (const seat of SEATS) trickMarks[seat].push(SEAT_META[seat].side === winSide ? "won" : "lost");
-  lastTrickInfo = `Trik #${trickNumber} (Menang: ${SEAT_META[winner].code}): ` + cardsSnapshot.map(t => `${SEAT_META[t.seat].code} ${t.card.rank}${t.card.suit}`).join(" • ");
-  trick = []; leadSuit = null; turn = winner; busy = false;
-  stateSeq += 1;
-  saveRoomSnapshot();
-  if (!fromRemote) {
-    broadcastRoomEvent({ type: "sync", state: buildSyncPayload("sync") });
-    pushCloudState("trick_done");
-  }
-  if (tricksNS + tricksEW >= 13) finishBoard(fromRemote);
-  else {
-    render();
-    if (!isHumanControlledSeat(turn) && !isHumanSeat(turn) && (!roomState.code || isRoomHost())) scheduleBotPlay();
-    kickBotTurnIfNeeded();
-  }
-}
+    function finalizeTrick(fromRemote = false) {
+      if (!pendingWinner) return;
+      if (!fromRemote && roomState.code && !isRoomHost()) return;
+      const { winner, cardsSnapshot, trickNumber } = pendingWinner;
+      if (finalizedTrickNumbers.includes(trickNumber) || (tricksNS + tricksEW) >= 13) {
+        pendingWinner = null; trick = []; busy = false; scheduleRender(); return;
+      }
+      finalizedTrickNumbers.push(trickNumber);
+      pendingWinner = null;
+      const winSide = SEAT_META[winner].side;
+      if (winSide === "NS") tricksNS += 1; else tricksEW += 1;
+      for (const seat of SEATS) trickMarks[seat].push(SEAT_META[seat].side === winSide ? "won" : "lost");
+      lastTrickInfo = `Trik #${trickNumber} (Menang: ${SEAT_META[winner].code}): ` + cardsSnapshot.map(t => `${SEAT_META[t.seat].code} ${t.card.rank}${t.card.suit}`).join(" • ");
+      trick = []; leadSuit = null; turn = winner; busy = false;
+      stateSeq += 1;
+      saveRoomSnapshot();
+      if (!fromRemote) {
+        broadcastRoomEvent({ type: "sync", state: buildSyncPayload("sync") });
+        pushCloudState("trick_done");
+      }
+      if (tricksNS + tricksEW >= 13) finishBoard(fromRemote);
+      else {
+        scheduleRender();
+        if (!isHumanControlledSeat(turn) && !isHumanSeat(turn) && (!roomState.code || isRoomHost())) scheduleBotPlay();
+        kickBotTurnIfNeeded();
+      }
+    }
 
     function resolveTrick(fromRemote = false) {
       clearTimers(); busy = true;
@@ -812,10 +804,10 @@ if (!isBotDeclarerDummy && (isHumanControlledSeat(turn) || isHumanSeat(turn))) {
       pendingWinner = { winner: winner.seat, cardsSnapshot: [...trick], trickNumber };
       if (!fromRemote) {
         saveRoomSnapshot();
-      broadcastRoomEvent({ type: "sync", state: buildSyncPayload("sync") });
+        broadcastRoomEvent({ type: "sync", state: buildSyncPayload("sync") });
         pushCloudState("trick_pending");
       }
-      render();
+      scheduleRender();
       if (!holdTrick && (!roomState.code || isRoomHost())) {
         resolveTimer = setTimeout(() => { resolveTimer = null; finalizeTrick(false); }, 1600);
       }
@@ -862,7 +854,7 @@ if (!isBotDeclarerDummy && (isHumanControlledSeat(turn) || isHumanSeat(turn))) {
         }
       }
       if (boardNum >= maxBoards) matchFinished = true;
-      render(); saveRoomSnapshot();
+      scheduleRender(); saveRoomSnapshot();
       if (!fromRemote) pushCloudState("board_finished");
     }
 
@@ -874,8 +866,9 @@ if (!isBotDeclarerDummy && (isHumanControlledSeat(turn) || isHumanSeat(turn))) {
 
     function renderBidControls() {
       const bidBox = document.getElementById("bidBox");
-      bidBox.style.display = phase === "bidding" && !matchFinished ? "flex" : "none";
-      if (phase !== "bidding" || matchFinished) return;
+      const canBidNow = phase === "bidding" && !matchFinished && (!roomState.code || cardsRevealed);
+      bidBox.style.display = canBidNow ? "flex" : "none";
+      if (!canBidNow) return;
       const levelRow = document.getElementById("levelRow"); levelRow.innerHTML = "";
       for (let l = 1; l <= 7; l++) {
         const b = document.createElement("button");
@@ -898,38 +891,32 @@ if (!isBotDeclarerDummy && (isHumanControlledSeat(turn) || isHumanSeat(turn))) {
       document.getElementById("rdblBtn").disabled = !(humanTurn && canRedouble(bidTurn));
     }
 
-       function getSeatBaseLabel(seat) {
-      const defaults = {
-        S: "Kursi S (Anda)",
-        N: "Kursi U/N",
-        E: "Kursi T/E",
-        W: "Kursi B/W"
-      };
+    function getSeatBaseLabel(seat) {
+      const defaults = { S: "Kursi S (Anda)", N: "Kursi U/N", E: "Kursi T/E", W: "Kursi B/W" };
       return defaults[seat] || `Kursi ${seat}`;
     }
 
     function syncSeatSelectOptions() {
       const seatEl = document.getElementById("mySeatSelect");
       if (!seatEl) return;
-
       const owners = roomState.seatOwners || {};
       const players = roomState.players || {};
+      const occupied = countOccupiedSeats(players, owners);
+      const isFull = occupied >= 4 && !roomState.seatLocked;
       let firstFreeSeat = "";
 
       for (const opt of seatEl.options) {
         const seat = opt.value;
         const owner = String(owners[seat] || "").trim();
         const playerName = String(players[seat] || "").trim();
-        const takenByOther =
-          Boolean(owner && owner !== roomState.clientId) ||
-          (!owner && Boolean(playerName) && playerName.toLowerCase() !== "bot" && roomState.mySeat !== seat);
-        const takenByMe = owner === roomState.clientId;
+        const takenByMe = owner === roomState.clientId || (roomState.seatLocked && roomState.mySeat === seat);
+        const takenByOther = !takenByMe && (Boolean(owner) || (Boolean(playerName) && playerName.toLowerCase() !== "bot"));
 
         opt.disabled = takenByOther;
         if (takenByMe) {
           opt.textContent = `${getSeatBaseLabel(seat)} • Anda (${playerName || "Terisi"})`;
         } else if (takenByOther) {
-          opt.textContent = `${getSeatBaseLabel(seat)} • Terisi (${playerName || "Pemain"})`;
+          opt.textContent = `${getSeatBaseLabel(seat)} • Terisi`;
         } else {
           opt.textContent = `${getSeatBaseLabel(seat)} • Kosong`;
           if (!firstFreeSeat) firstFreeSeat = seat;
@@ -938,24 +925,37 @@ if (!isBotDeclarerDummy && (isHumanControlledSeat(turn) || isHumanSeat(turn))) {
 
       if (!roomState.seatLocked) {
         const currentOpt = [...seatEl.options].find((o) => o.value === seatEl.value);
-        if (currentOpt && currentOpt.disabled && firstFreeSeat) {
-          seatEl.value = firstFreeSeat;
-        }
+        if (currentOpt && currentOpt.disabled && firstFreeSeat) seatEl.value = firstFreeSeat;
       } else if (roomState.mySeat) {
         seatEl.value = roomState.mySeat;
+      }
+
+      const nameEl = document.getElementById("playerNameInput");
+      const joinBtn = document.getElementById("joinRoomBtn");
+      const createBtn = document.getElementById("createRoomBtn");
+      const noticeEl = document.getElementById("roomNotice");
+
+      if (nameEl) nameEl.disabled = Boolean(roomState.seatLocked || isFull);
+      if (seatEl) seatEl.disabled = Boolean(roomState.seatLocked || isFull);
+      if (joinBtn) joinBtn.disabled = Boolean(roomState.seatLocked || isFull);
+      if (createBtn) createBtn.disabled = Boolean(roomState.code && roomState.seatLocked);
+      if (noticeEl) {
+        if (isFull) noticeEl.textContent = "Room penuh";
+        else if (roomNotice) noticeEl.textContent = roomNotice;
+        else if (roomState.seatLocked) noticeEl.textContent = `Terkunci: ${SEAT_META[roomState.mySeat].code}`;
+        else noticeEl.textContent = "";
       }
     }
 
     function renderRoomChips() {
       document.getElementById("roomSeatChips").innerHTML = SEATS.map((s) => {
         const taken = isSeatOccupied(s);
-        const label = taken ? (roomState.players[s] || "Terisi") : "Kosong (Bot)";
+        const label = taken ? `${roomState.players[s] || "Pemain"} (Terisi)` : "Kosong (Bot)";
         const hostTag = roomState.code && s === roomState.hostSeat ? " ★Host" : "";
         return `<span class="seat-chip ${taken ? "taken" : ""}">${SEAT_META[s].code}${hostTag}: ${label}</span>`;
       }).join("");
       syncSeatSelectOptions();
     }
-
 
     function broadcastRoomEvent(payload) {
       if (roomState.channel && roomState.code) roomState.channel.postMessage({ room: roomState.code, senderId: roomState.clientId, ...payload });
@@ -963,8 +963,8 @@ if (!isBotDeclarerDummy && (isHumanControlledSeat(turn) || isHumanSeat(turn))) {
 
     function applySnapshotFromRemote(d) {
       if (!d) return;
-     // if (typeof d.seq === "number" && d.seq < stateSeq && d.type !== "deal" && d.phase !== "bidding") return;
       if (typeof d.seq === "number") stateSeq = Math.max(stateSeq, d.seq);
+      if (typeof d.cardsRevealed === "boolean") cardsRevealed = d.cardsRevealed;
       if (d.hostSeat) roomState.hostSeat = d.hostSeat;
       if (d.players) roomState.players = { N: "", E: "", S: "", W: "", ...d.players };
       if (d.seatOwners) roomState.seatOwners = { N: "", E: "", S: "", W: "", ...d.seatOwners };
@@ -1003,105 +1003,60 @@ if (!isBotDeclarerDummy && (isHumanControlledSeat(turn) || isHumanSeat(turn))) {
       pendingWinner = d.pendingWinner || null;
       busy = Boolean(pendingWinner);
       saveRoomSnapshot();
+      scheduleRender();
     }
-
     function detachFirebaseRoom() {
       if (fbRoomRef) { fbRoomRef.off(); fbRoomRef = null; }
       fbOnline = false;
     }
-function getOccupiedSeatCount(seatsObj) {
-  if (!seatsObj || typeof seatsObj !== "object") return 0;
-  return SEATS.filter((s) => seatsObj[s] && seatsObj[s].clientId).length;
-}
-
-function syncSeatUiLock(isLocked, isFull) {
-  const nameEl = document.getElementById("playerNameInput");
-  const seatEl = document.getElementById("mySeatSelect");
-  const joinBtn = document.getElementById("joinRoomBtn");
-  const noticeEl = document.getElementById("roomNotice");
-
-  if (isFull) {
-    if (nameEl) nameEl.disabled = true;
-    if (seatEl) seatEl.disabled = true;
-    if (joinBtn) joinBtn.disabled = true;
-    if (noticeEl) noticeEl.textContent = "Room penuh";
-    return;
-  }
-
-  if (nameEl) nameEl.disabled = Boolean(isLocked);
-  if (seatEl) seatEl.disabled = Boolean(isLocked);
-  if (seatEl && roomState.mySeat) seatEl.value = roomState.mySeat;
-
-  if (seatEl) {
-    for (const opt of seatEl.options) {
-      const owner = roomState.seatOwners && roomState.seatOwners[opt.value];
-      opt.disabled = Boolean(owner && owner !== roomState.clientId);
+    function getOccupiedSeatCount(seatsObj) {
+      if (!seatsObj || typeof seatsObj !== "object") return 0;
+      return SEATS.filter((s) => seatsObj[s] && seatsObj[s].clientId).length;
     }
-  }
-}
 
-async function claimSeatAtomic(roomRef, seat, playerName) {
-  const cleanName = (playerName || "").trim();
-  if (!cleanName) {
-    alert("Isi nama dulu sebelum masuk room.");
-    return { ok: false, reason: "NO_NAME" };
-  }
-  if (!SEATS.includes(seat)) {
-    return { ok: false, reason: "INVALID_SEAT" };
-  }
+    async function claimSeatAtomic(roomRef, seat, playerName) {
+      const cleanName = (playerName || "").trim();
+      if (!cleanName) {
+        roomNotice = "Isi nama dulu sebelum masuk room.";
+        scheduleRender();
+        return { ok: false, reason: "NO_NAME" };
+      }
+      if (!SEATS.includes(seat)) return { ok: false, reason: "INVALID_SEAT" };
 
-  const snap = await roomRef.child("seats").once("value");
-  const latestSeats = snap.val() || {};
-  const existingSeatForMe = SEATS.find(
-    (s) => latestSeats[s] && latestSeats[s].clientId === roomState.clientId
-  );
+      const snap = await roomRef.child("seats").once("value");
+      const latestSeats = snap.val() || {};
+      const existingSeatForMe = SEATS.find((s) => latestSeats[s] && latestSeats[s].clientId === roomState.clientId);
 
-  // Aturan 4: sudah punya kursi & di-refresh -> tetap kunci kursi yang sama
-  if (existingSeatForMe) {
-    seat = existingSeatForMe;
-  } else if (getOccupiedSeatCount(latestSeats) >= 4) {
-    // Aturan 5: 4 pemain sudah masuk -> Room penuh
-    syncSeatUiLock(true, true);
-    alert("Room penuh");
-    return { ok: false, reason: "ROOM_FULL" };
-  }
+      if (existingSeatForMe) {
+        seat = existingSeatForMe;
+      } else if (getOccupiedSeatCount(latestSeats) >= 4) {
+        roomNotice = "Room penuh";
+        scheduleRender();
+        return { ok: false, reason: "ROOM_FULL" };
+      }
 
-  const seatRef = roomRef.child("seats/" + seat);
-  const txResult = await seatRef.transaction((curr) => {
-    // Aturan 3: siapa yang duluan menang transaction yang dapat
-    if (curr && curr.clientId && curr.clientId !== roomState.clientId) {
-      return;
+      const txResult = await roomRef.child("seats/" + seat).transaction((curr) => {
+        if (curr && curr.clientId && curr.clientId !== roomState.clientId) return;
+        return { clientId: roomState.clientId, name: cleanName, seat, locked: true, updatedAt: Date.now() };
+      });
+
+      if (!txResult.committed) {
+        roomNotice = "Kursi sudah terisi. Pilih kursi kosong.";
+        scheduleRender();
+        return { ok: false, reason: "SEAT_TAKEN" };
+      }
+
+      roomState.mySeat = seat;
+      roomState.seatLocked = true;
+      roomState.seatOwners[seat] = roomState.clientId;
+      roomState.players[seat] = cleanName;
+      roomNotice = "";
+      const nameEl = document.getElementById("playerNameInput");
+      if (nameEl) nameEl.value = cleanName;
+      saveMySeatPref(roomState.code, seat, cleanName);
+      scheduleRender();
+      return { ok: true, seat };
     }
-    return {
-      clientId: roomState.clientId,
-      name: cleanName,
-      seat,
-      locked: true,
-      updatedAt: Date.now()
-    };
-  });
-
-  if (!txResult.committed) {
-    alert("Kursi sudah diambil pemain lain. Pilih kursi kosong.");
-    return { ok: false, reason: "SEAT_TAKEN" };
-  }
-
- roomState.mySeat = seat;
-roomState.seatLocked = true;
-if (!roomState.seatOwners) roomState.seatOwners = {};
-if (!roomState.players) roomState.players = {};
-roomState.seatOwners[seat] = roomState.clientId;
-roomState.players[seat] = cleanName;
-const nameEl = document.getElementById("playerNameInput");
-if (nameEl) nameEl.value = cleanName;
-if (typeof lockSeatAndNameUi === "function") lockSeatAndNameUi();
-
-  roomState.seatOwners[seat] = roomState.clientId;
-  roomState.players[seat] = cleanName;
-  saveMySeatPref(roomState.code, seat, cleanName);
-  syncSeatUiLock(true, false);
-  return { ok: true, seat };
-}
 
     function attachFirebaseRoom(code, isHost, finalSeat, finalName) {
       detachFirebaseRoom();
@@ -1132,20 +1087,18 @@ if (typeof lockSeatAndNameUi === "function") lockSeatAndNameUi();
           roomState.mySeat = myFoundSeat;
           roomState.seatLocked = true;
           const nameEl = document.getElementById("playerNameInput");
-          if (nameEl && roomState.players[myFoundSeat]) {
-            nameEl.value = roomState.players[myFoundSeat];
-          }
-        } else {
+          if (nameEl && roomState.players[myFoundSeat]) nameEl.value = roomState.players[myFoundSeat];
+        } else if (finalName) {
           const existingOwner = getSeatOwner(finalSeat);
           if (existingOwner && existingOwner !== roomState.clientId) {
             const freeSeat = SEATS.find((s) => !isSeatOccupied(s));
             roomState.seatLocked = false;
             roomNotice = freeSeat
-              ? `Kursi ${SEAT_META[finalSeat].code} sudah terisi. Pilih kursi kosong (${SEAT_META[freeSeat].code}) lalu klik Masuk Room.`
-              : "Room penuh (4/4 pemain). Tidak bisa masuk.";
+              ? `Kursi ${SEAT_META[finalSeat].code} terisi. Pilih ${SEAT_META[freeSeat].code} lalu klik Masuk Room.`
+              : "Room penuh";
           } else if (countOccupiedSeats() >= 4) {
             roomState.seatLocked = false;
-            roomNotice = "Room penuh (4/4 pemain). Tidak bisa masuk.";
+            roomNotice = "Room penuh";
           } else {
             roomState.mySeat = finalSeat;
             roomState.seatLocked = true;
@@ -1154,28 +1107,22 @@ if (typeof lockSeatAndNameUi === "function") lockSeatAndNameUi();
             if (isHost && !cloudState) roomState.hostSeat = finalSeat;
             saveMySeatPref(code, finalSeat, finalName);
             fbRoomRef.child("seats/" + finalSeat).set({
-              name: finalName,
-              clientId: roomState.clientId,
-              seat: finalSeat,
-              locked: true,
-              joinedAt: Date.now()
+              name: finalName, clientId: roomState.clientId, seat: finalSeat, locked: true, joinedAt: Date.now()
             }).catch(() => {});
           }
         }
 
-        if (cloudState) {
-          applySnapshotFromRemote(cloudState);
-        }
+        if (cloudState) applySnapshotFromRemote(cloudState);
 
         suppressRemotePublish = false;
-        renderRoomChips();
-        render();
+        scheduleRender();
 
         if (!cloudState && isHost) {
-          if (typeof dealBoard === "function") dealBoard(false);
+          cardsRevealed = false;
+          dealBoard(false);
           saveRoomSnapshot();
           pushCloudState("room_init");
-        } else if (cloudState && isHost && typeof kickBotTurnIfNeeded === "function") {
+        } else if (cloudState && isHost) {
           kickBotTurnIfNeeded();
         }
       }).catch(() => {});
@@ -1183,27 +1130,30 @@ if (typeof lockSeatAndNameUi === "function") lockSeatAndNameUi();
       fbRoomRef.child("seats").on("value", (snap) => {
         const seatsData = snap.val() || {};
         suppressRemotePublish = true;
+        const nextOwners = { N: "", E: "", S: "", W: "" };
+        const nextPlayers = { N: "", E: "", S: "", W: "" };
         for (const s of SEATS) {
           const entry = seatsData[s];
           if (entry && entry.clientId) {
-            roomState.seatOwners[s] = entry.clientId;
-            if (entry.name) roomState.players[s] = entry.name;
+            nextOwners[s] = entry.clientId;
+            if (entry.name) nextPlayers[s] = entry.name;
           }
         }
-        const mine = SEATS.find((s) => getSeatOwner(s) === roomState.clientId);
+        roomState.seatOwners = nextOwners;
+        roomState.players = nextPlayers;
+        const mine = SEATS.find((s) => nextOwners[s] === roomState.clientId);
         if (mine) {
           roomState.mySeat = mine;
           roomState.seatLocked = true;
           const nameEl = document.getElementById("playerNameInput");
-          if (nameEl && roomState.players[mine]) nameEl.value = roomState.players[mine];
+          if (nameEl && nextPlayers[mine]) nameEl.value = nextPlayers[mine];
         }
         suppressRemotePublish = false;
         saveRoomSnapshot();
-        renderRoomChips();
-        render();
+        scheduleRender();
       });
 
-            fbRoomRef.child("state").on("value", (snap) => {
+      fbRoomRef.child("state").on("value", (snap) => {
         const d = snap.val();
         if (!d) return;
         suppressRemotePublish = true;
@@ -1212,16 +1162,14 @@ if (typeof lockSeatAndNameUi === "function") lockSeatAndNameUi();
             window.BridgeSync.applyRemote(d, applySnapshotFromRemote);
           } else {
             applySnapshotFromRemote(d);
-            render();
           }
         } finally {
           suppressRemotePublish = false;
         }
-        if (phase === "bidding" && !isHumanSeat(bidTurn) && isRoomHost()) scheduleBotBid();
+        if (phase === "bidding" && cardsRevealed && !isHumanSeat(bidTurn) && isRoomHost()) scheduleBotBid();
         if (phase === "playing" && contract && !pendingWinner && trick.length === 4) resolveTrick(true);
         if (phase === "playing" && contract && !pendingWinner && !isHumanControlledSeat(turn) && !isHumanSeat(turn) && isRoomHost()) scheduleBotPlay();
       });
-
     }
 
     function connectRoom(code, isHost, seatOverride, nameOverride) {
@@ -1233,11 +1181,7 @@ if (typeof lockSeatAndNameUi === "function") lockSeatAndNameUi();
 
       const pref = loadMySeatPref(roomState.code);
       const typedName = (nameOverride || document.getElementById("playerNameInput")?.value || "").trim();
-      const isDefaultPlaceholder = !typedName || typedName === "Pemain";
-      const inputName = !isDefaultPlaceholder
-        ? typedName
-        : (pref && pref.clientId === roomState.clientId && pref.name) || "Pemain";
-
+      const inputName = typedName || (pref && pref.clientId === roomState.clientId && pref.name) || "";
       const requestedSeat = seatOverride || document.getElementById("mySeatSelect")?.value || "S";
       const snap = isSameRoom ? loadRoomSnapshot(roomState.code) : null;
 
@@ -1261,22 +1205,20 @@ if (typeof lockSeatAndNameUi === "function") lockSeatAndNameUi();
       } else if (occupiedCount >= 4) {
         roomState.seatLocked = false;
         roomNotice = "Room penuh";
-        if (typeof lockSeatAndNameUi === "function") lockSeatAndNameUi();
         scheduleRender();
         return;
       } else {
         const seatOwner = ownersNow[requestedSeat];
         if (seatOwner && seatOwner !== roomState.clientId) {
-          roomNotice = `Kursi ${requestedSeat} sudah terisi. Pilih kursi kosong lalu klik Masuk Room.`;
+          roomNotice = `Kursi ${requestedSeat} terisi. Pilih kursi kosong lalu klik Masuk Room.`;
           roomState.seatLocked = false;
-          if (typeof lockSeatAndNameUi === "function") lockSeatAndNameUi();
           scheduleRender();
           return;
         }
       }
 
       roomState.mySeat = finalSeat;
-      document.getElementById("playerNameInput").value = inputName;
+      if (inputName) document.getElementById("playerNameInput").value = inputName;
 
       if (roomState.channel) roomState.channel.close();
       if ("BroadcastChannel" in window) {
@@ -1285,15 +1227,14 @@ if (typeof lockSeatAndNameUi === "function") lockSeatAndNameUi();
           const d = ev.data || {};
           if (d.room !== roomState.code || d.senderId === roomState.clientId) return;
           if (d.type === "deal" || d.type === "sync") {
-            applySnapshotFromRemote(d);
-            render();
-            if (phase === "bidding" && !isHumanSeat(bidTurn) && isRoomHost()) scheduleBotBid();
+            applySnapshotFromRemote(d.state || d);
+            if (phase === "bidding" && cardsRevealed && !isHumanSeat(bidTurn) && isRoomHost()) scheduleBotBid();
             if (phase === "playing" && contract && !pendingWinner && trick.length === 4) resolveTrick(true);
             if (phase === "playing" && contract && !pendingWinner && !isHumanControlledSeat(turn) && !isHumanSeat(turn) && isRoomHost()) scheduleBotPlay();
           } else if (d.type === "bid") {
             submitBid(d.seat, d.level, d.suit, d.action, true);
           } else if (d.type === "play" && d.card) {
-            if (d.state) { applySnapshotFromRemote(d.state); render(); return; }
+            if (d.state) { applySnapshotFromRemote(d.state); return; }
             const idx = hands[d.seat].findIndex(c => c.suit === d.card.suit && c.rank === d.card.rank);
             if (idx >= 0) playCard(d.seat, idx, true);
           }
@@ -1302,10 +1243,13 @@ if (typeof lockSeatAndNameUi === "function") lockSeatAndNameUi();
 
       if (isHost && !snap) {
         roomState.hostSeat = finalSeat;
-        roomState.players[finalSeat] = inputName;
-        roomState.seatOwners[finalSeat] = roomState.clientId;
-        roomState.seatLocked = true;
-        saveMySeatPref(roomState.code, finalSeat, inputName);
+        if (inputName) {
+          roomState.players[finalSeat] = inputName;
+          roomState.seatOwners[finalSeat] = roomState.clientId;
+          roomState.seatLocked = true;
+          saveMySeatPref(roomState.code, finalSeat, inputName);
+        }
+        cardsRevealed = false;
         dealBoard(false);
       }
 
@@ -1318,8 +1262,19 @@ if (typeof lockSeatAndNameUi === "function") lockSeatAndNameUi();
       inviteUrl.searchParams.delete("name");
       document.getElementById("waInviteLink").href =
         `https://wa.me/?text=${encodeURIComponent(`Yuk main Bridge 4 pemain (${maxBoards} Board)! Kode Room: ${roomState.code}\n${inviteUrl.toString()}`)}`;
-      renderRoomChips();
-      render();
+      scheduleRender();
+    }
+
+    function startBoardByHost() {
+      if (!roomState.code || !isRoomHost()) return;
+      cardsRevealed = true;
+      phase = "bidding";
+      saveRoomSnapshot();
+      broadcastRoomEvent({ type: "sync", state: buildSyncPayload("start_board") });
+      pushCloudState("start_board");
+      scheduleRender();
+      if (mode === "mini") applyMiniBridgeContract();
+      else if (!isHumanSeat(bidTurn)) scheduleBotBid();
     }
 
     function render() {
@@ -1338,7 +1293,7 @@ if (typeof lockSeatAndNameUi === "function") lockSeatAndNameUi();
         const labelEl = document.getElementById("label-" + seat);
         labelEl.textContent = `${meta.code}${seat === roomState.mySeat ? " (Anda)" : ""}${pName}${role} • ${hands[seat].length}`;
         const activeSeat = phase === "bidding" ? bidTurn : phase === "playing" ? turn : null;
-        labelEl.className = "seat-label" + (isSeatVul ? " vul-seat" : "") + (seat === activeSeat && !pendingWinner ? " turn-now" : "");
+        labelEl.className = "seat-label" + (isSeatVul ? " vul-seat" : "") + (seat === activeSeat && !pendingWinner && (!roomState.code || cardsRevealed) ? " turn-now" : "");
         document.getElementById("stack-" + seat).innerHTML = trickMarks[seat].map(m => `<span class="trick-mark ${m}">${m === "won" ? "│" : "─"}</span>`).join("");
         el.innerHTML = "";
         const faceUp = isCardFaceUp(seat), seatHuman = isHumanControlledSeat(seat);
@@ -1364,9 +1319,16 @@ if (typeof lockSeatAndNameUi === "function") lockSeatAndNameUi();
           slotEl.appendChild(buildCardElement(played.card, "disabled"));
         }
       }
-      document.getElementById("trickAction").innerHTML = pendingWinner
-        ? `<button class="bid-btn active" style="padding:5px 8px;font-size:0.74rem;" onclick="finalizeTrick(false)">Lanjut • ${SEAT_META[pendingWinner.winner].code}</button>`
-        : "";
+      const trickActionEl = document.getElementById("trickAction");
+      if (pendingWinner) {
+        trickActionEl.innerHTML = `<button class="bid-btn active" style="padding:5px 8px;font-size:0.74rem;" onclick="finalizeTrick(false)">Lanjut • ${SEAT_META[pendingWinner.winner].code}</button>`;
+      } else if (roomState.code && !cardsRevealed) {
+        trickActionEl.innerHTML = isRoomHost()
+          ? `<button class="bid-btn active" style="padding:6px 12px;font-size:0.78rem;" onclick="startBoardByHost()">Lanjut</button>`
+          : `<span class="slot-tag" style="padding:4px 8px;">Menunggu Host Lanjut...</span>`;
+      } else {
+        trickActionEl.innerHTML = "";
+      }
       document.getElementById("bidHistory").textContent = bids.length ? bids.map(b => `${SEAT_META[b.seat].code}: ${b.pass ? "/" : b.dbl ? b.dbl : `${b.level}${SUIT_CODE[b.suit]}`}`).join(" → ") : "-";
       document.getElementById("lastTrick").textContent = lastTrickInfo || "Belum ada trik selesai.";
       document.getElementById("trickCountInfo").textContent = `Trik US/NS: ${tricksNS} • BT/EW: ${tricksEW}`;
@@ -1375,7 +1337,7 @@ if (typeof lockSeatAndNameUi === "function") lockSeatAndNameUi();
       if (phase === "bidding") {
         const dblLbl = dblState === 2 ? "XX" : dblState === 1 ? "X" : "";
         contractInfo.textContent = `Bidding • Giliran ${SEAT_META[bidTurn].code} • Tertinggi: ${lastBid ? `${lastBid.level}${SUIT_CODE[lastBid.suit]}${dblLbl} (${SEAT_META[lastBid.seat].code})` : "Belum ada"}`;
-      } else {
+      } else if (contract) {
         const dblLbl = contract.dbl === 2 ? "XX" : contract.dbl === 1 ? "X" : "";
         contractInfo.textContent = `${contract.level}${SUIT_CODE[contract.suit]}${dblLbl} (${contract.vul ? "Vul" : "Not Vul"}) oleh ${SEAT_META[contract.declarer].code} • Target ${6 + contract.level}`;
       }
@@ -1404,24 +1366,18 @@ if (typeof lockSeatAndNameUi === "function") lockSeatAndNameUi();
     }
 
     function forceRunBotNow() {
-      if (typeof botTimerId !== "undefined" && botTimerId) {
-        clearTimeout(botTimerId);
-        botTimerId = null;
-      }
-      if (typeof botBusy !== "undefined") botBusy = false;
+      clearTimers();
+      busy = false;
       if (window.BridgeSync) {
         window.BridgeSync.publishing = false;
         window.BridgeSync.applyingRemote = false;
       }
-
-      if (phase === "bidding" && typeof runBotBidStep === "function") {
-        runBotBidStep();
-      } else if (typeof runBotPlayStep === "function") {
-        runBotPlayStep();
-      } else if (typeof kickBotTurnIfNeeded === "function") {
-        kickBotTurnIfNeeded();
+      if (roomState.code && !isRoomHost()) return;
+      if (phase === "bidding" && cardsRevealed && !isHumanSeat(bidTurn)) {
+        scheduleBotBid();
+      } else if (phase === "playing" && contract && !pendingWinner && !isHumanControlledSeat(turn) && !isHumanSeat(turn)) {
+        scheduleBotPlay();
       }
-
       scheduleRender();
     }
 
@@ -1431,26 +1387,43 @@ if (typeof lockSeatAndNameUi === "function") lockSeatAndNameUi();
     document.getElementById("passBtn").onclick = () => submitBid(bidTurn, null, null, "pass");
     document.getElementById("dblBtn").onclick = () => submitBid(bidTurn, null, null, "dbl");
     document.getElementById("rdblBtn").onclick = () => submitBid(bidTurn, null, null, "rdbl");
-    document.getElementById("holdTrickBtn").onclick = () => { holdTrick = !holdTrick; if (!holdTrick && pendingWinner) { clearTimers(); resolveTimer = setTimeout(() => { resolveTimer = null; finalizeTrick(false); }, 900); } render(); };
+    document.getElementById("holdTrickBtn").onclick = () => { holdTrick = !holdTrick; if (!holdTrick && pendingWinner) { clearTimers(); resolveTimer = setTimeout(() => { resolveTimer = null; finalizeTrick(false); }, 900); } scheduleRender(); };
     document.getElementById("kickBotBtn").onclick = () => { forceRunBotNow(); };
     document.getElementById("newBoardBtn").onclick = () => {
       if (roomState.code && !isRoomHost()) return;
       if (matchFinished) { boardNum = 1; matchFinished = false; totalNS = 0; totalEW = 0; scoreLogEntries = []; renderScoreLog(); } else boardNum += 1;
       dealBoard();
     };
-    document.getElementById("createRoomBtn").onclick = () => {
+    document.getElementById("createRoomBtn").onclick = async () => {
       const name = (document.getElementById("playerNameInput").value || "").trim();
-      if (!name) { roomNotice = "Isi nama Anda dulu sebelum buat room."; render(); return; }
+      const seat = document.getElementById("mySeatSelect").value;
+      if (!name) { roomNotice = "Isi nama Anda dulu sebelum buat room."; scheduleRender(); return; }
       const chars = "ABCDEFGHJKLMNPQRSTUVWXYZ23456789";
       let code = ""; for (let i = 0; i < 6; i++) code += chars[Math.floor(Math.random() * chars.length)];
-      connectRoom(code, true, document.getElementById("mySeatSelect").value, name);
+      roomState.code = code;
+      roomState.hostSeat = seat;
+      if (fbDb) {
+        const res = await claimSeatAtomic(fbDb.ref("rooms/" + code), seat, name);
+        if (!res.ok) return;
+        connectRoom(code, true, res.seat, name);
+      } else {
+        connectRoom(code, true, seat, name);
+      }
     };
-    document.getElementById("joinRoomBtn").onclick = () => {
+    document.getElementById("joinRoomBtn").onclick = async () => {
       const code = (document.getElementById("roomCodeInput").value || "").trim().toUpperCase();
       const name = (document.getElementById("playerNameInput").value || "").trim();
+      const seat = document.getElementById("mySeatSelect").value;
       if (code.length < 4) return;
-      if (!name) { roomNotice = "Isi nama Anda dulu sebelum masuk room."; render(); return; }
-      connectRoom(code, false, document.getElementById("mySeatSelect").value, name);
+      if (!name) { roomNotice = "Isi nama Anda dulu sebelum masuk room."; scheduleRender(); return; }
+      roomState.code = code;
+      if (fbDb) {
+        const res = await claimSeatAtomic(fbDb.ref("rooms/" + code), seat, name);
+        if (!res.ok) return;
+        connectRoom(code, false, res.seat, name);
+      } else {
+        connectRoom(code, false, seat, name);
+      }
     };
     document.getElementById("copyInviteBtn").onclick = async () => {
       const code = roomState.code || (document.getElementById("roomCodeInput").value || "").trim().toUpperCase();
@@ -1472,38 +1445,15 @@ if (typeof lockSeatAndNameUi === "function") lockSeatAndNameUi();
     (function wireBridgeSyncOnce() {
       if (!window.BridgeSync || window.__bridgeSyncWired) return;
       window.__bridgeSyncWired = true;
-
-      const origPushCloudState =
-        typeof pushCloudState === "function" ? pushCloudState.bind(window) : null;
-      const origBuildSync =
-        typeof buildSyncPayload === "function" ? buildSyncPayload.bind(window) : null;
-      const origAttachFirebaseRoom =
-        typeof attachFirebaseRoom === "function"
-          ? attachFirebaseRoom.bind(window)
-          : null;
-
+      const origPushCloudState = typeof pushCloudState === "function" ? pushCloudState.bind(window) : null;
+      const origBuildSync = typeof buildSyncPayload === "function" ? buildSyncPayload.bind(window) : null;
       if (origPushCloudState) {
         window.pushCloudState = function patchedPushCloudState(reason = "sync") {
           if (window.fbRoomRef && window.roomState && window.roomState.code) {
-            const ok = window.BridgeSync.publish(
-              reason,
-              origPushCloudState,
-              origBuildSync
-            );
+            const ok = window.BridgeSync.publish(reason, origPushCloudState, origBuildSync);
             if (ok) return;
           }
           return origPushCloudState(reason);
-        };
-      }
-
-      if (origAttachFirebaseRoom) {
-        window.attachFirebaseRoom = function patchedAttachFirebaseRoom(
-          code,
-          isHost,
-          finalSeat,
-          finalName
-        ) {
-          return origAttachFirebaseRoom(code, isHost, finalSeat, finalName);
         };
       }
     })();
