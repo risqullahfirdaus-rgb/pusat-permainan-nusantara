@@ -1185,29 +1185,25 @@ if (typeof lockSeatAndNameUi === "function") lockSeatAndNameUi();
         render();
       });
 
-      fbRoomRef.child("state").on("value", (snap) => {
+            fbRoomRef.child("state").on("value", (snap) => {
         const d = snap.val();
         if (!d) return;
-        const remoteBidsLen = Array.isArray(d.bids) ? d.bids.length : 0;
-        if (
-          d.senderId &&
-          d.senderId === roomState.clientId &&
-          d.type !== "deal" &&
-          remoteBidsLen <= bids.length
-        ) {
-          return;
-        }
-        if (typeof d.seq === "number" && d.seq < stateSeq && d.type !== "deal" && remoteBidsLen <= bids.length) {
-          return;
-        }
         suppressRemotePublish = true;
-        applySnapshotFromRemote(d);
-        render();
+        try {
+          if (window.BridgeSync && typeof window.BridgeSync.applyRemote === "function") {
+            window.BridgeSync.applyRemote(d, applySnapshotFromRemote);
+          } else {
+            applySnapshotFromRemote(d);
+            render();
+          }
+        } finally {
+          suppressRemotePublish = false;
+        }
         if (phase === "bidding" && !isHumanSeat(bidTurn) && isRoomHost()) scheduleBotBid();
         if (phase === "playing" && contract && !pendingWinner && trick.length === 4) resolveTrick(true);
         if (phase === "playing" && contract && !pendingWinner && !isHumanControlledSeat(turn) && !isHumanSeat(turn) && isRoomHost()) scheduleBotPlay();
-        suppressRemotePublish = false;
       });
+
     }
 
     function connectRoom(code, isHost, seatOverride, nameOverride) {
