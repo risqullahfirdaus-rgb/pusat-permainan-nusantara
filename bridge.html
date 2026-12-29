@@ -643,10 +643,11 @@ function isHumanSeat(seat) {
   pushCloudState("bid_turn");
 }
 
-  pushCloudState("bid_turn");
+}  
+if (roomState.code && isRoomHost() && phase !== "bidding") {
+   pushCloudState("phase_playing");
 }
-
-      if (!isHumanSeat(bidTurn) && (!roomState.code || isRoomHost())) scheduleBotBid();
+ if (!isHumanSeat(bidTurn) && (!roomState.code || isRoomHost())) scheduleBotBid();
     
     function scheduleBotBid() {
       clearTimers();
