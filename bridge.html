@@ -946,7 +946,7 @@ if (!allowed.some((c) => c.suit === card.suit && c.rank === card.rank)) return;
   fbRoomRef = fbDb.ref("rooms/" + code);
   fbOnline = true;
 
-  fbRoomRef.once("value").then((snap) => {
+   fbRoomRef.once("value").then((snap) => {
     const roomSnap = snap.val() || {};
     const cloudState = roomSnap.state || null;
     const cloudSeats = roomSnap.seats || {};
@@ -956,13 +956,7 @@ if (!allowed.some((c) => c.suit === card.suit && c.rank === card.rank)) return;
     roomState.players = { N: "", E: "", S: "", W: "" };
     roomState.seatOwners = { N: "", E: "", S: "", W: "" };
 
-    if (cloudState) {
-      applySnapshotFromRemote(cloudState);
-      if (typeof kickBotTurnIfNeeded === "function") kickBotTurnIfNeeded();
-    } else if (isHost && typeof pushCloudState === "function") {
-  saveRoomSnapshot();
-  pushCloudState("room_init");
-}
+    // 1. Pulihkan kursi & pemilik dari Firebase dulu
     for (const s of SEATS) {
       const entry = cloudSeats[s];
       if (entry && entry.clientId) {
@@ -971,8 +965,14 @@ if (!allowed.some((c) => c.suit === card.suit && c.rank === card.rank)) return;
       }
     }
 
+    // 2. Terapkan state game setelah kursi siap
+    if (cloudState) {
+      applySnapshotFromRemote(cloudState);
+    }
+
     const existingOwner = getSeatOwner(finalSeat);
     const myExistingSeat = SEATS.find(s => getSeatOwner(s) === roomState.clientId);
+    let shouldDealInitialBoard = false;
 
     if (myExistingSeat) {
       roomState.mySeat = myExistingSeat;
@@ -985,6 +985,7 @@ if (!allowed.some((c) => c.suit === card.suit && c.rank === card.rank)) return;
         clientId: roomState.clientId,
         seat: myExistingSeat
       }).catch(() => {});
+      if (!cloudState && isHost) shouldDealInitialBoard = true;
     } else if (existingOwner && existingOwner !== roomState.clientId) {
       const freeSeat = SEATS.find(s => !isSeatOccupied(s));
       roomState.seatLocked = false;
@@ -1008,18 +1009,20 @@ if (!allowed.some((c) => c.suit === card.suit && c.rank === card.rank)) return;
         seat: finalSeat,
         joinedAt: Date.now()
       }).catch(() => {});
-      if (!cloudState) {
-        dealBoard(false);
-      }
+      if (!cloudState && isHost) shouldDealInitialBoard = true;
     }
 
-    suppressRemotePublish = false;
-    saveRoomSnapshot();
-    renderRoomChips();
-    render();
-    if (!cloudState && isHost) pushCloudState("host_init");
-    else if (roomState.seatLocked) pushCloudState("seat_claim");
-  }).catch(() => {});
+    // 3. Init room / bot hanya dari host setelah kursi terkunci
+    if (!cloudState && isHost) {
+      if (shouldDealInitialBoard && typeof dealBoard === "function") {
+        dealBoard(false);
+      }
+      if (typeof saveRoomSnapshot === "function") saveRoomSnapshot();
+      if (typeof pushCloudState === "function") pushCloudState("room_init");
+    } else if (cloudState && isHost && typeof kickBotTurnIfNeeded === "function") {
+      kickBotTurnIfNeeded();
+    }
+ }).catch(() => {});
 
   fbRoomRef.child("seats").on("value", (snap) => {
     const seatsData = snap.val() || {};
