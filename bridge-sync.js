@@ -193,14 +193,16 @@
         : 0;
       const bidsLenLocal = Array.isArray(global.bids) ? global.bids.length : 0;
 
-      if (
-        !boardChanged &&
-        bidsLenRemote <= bidsLenLocal &&
-        seq > 0 &&
-        seq < this.lastAppliedSeq
-      ) {
-        return false;
-      }
+     if (
+  !boardChanged &&
+  bidsLenRemote <= bidsLenLocal &&
+  seq > 0 &&
+  seq < this.lastAppliedSeq &&
+  cloudState.phase === global.phase
+) {
+  return false;
+}
+
 
       this.applyingRemote = true;
       global.suppressRemotePublish = true;
