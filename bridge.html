@@ -1017,8 +1017,12 @@ function kickBotTurnIfNeeded() {
       if (isHost) roomState.hostSeat = seat;
       else if (setHostIfEmpty && !roomState.hostSeat) roomState.hostSeat = seat;
       if (cleanCode && cleanName) saveMySeatPref(cleanCode, seat, cleanName);
+     try {
+  localStorage.setItem("nusantara_bridge_last_session", JSON.stringify({ code: cleanCode, seat, name: cleanName, isHost: Boolean(isHost || roomState.hostSeat === seat) }));
+} catch (_) {}
+ 
       const nameEl = document.getElementById("playerNameInput");
-     // if (nameEl && roomState.players[seat]) nameEl.value = roomState.players[seat];
+     if (nameEl && roomState.players[seat]) nameEl.value = roomState.players[seat];
     }
     function autoRejoinBridgeRoom() {
       try {
