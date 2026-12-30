@@ -1018,7 +1018,7 @@ function kickBotTurnIfNeeded() {
       else if (setHostIfEmpty && !roomState.hostSeat) roomState.hostSeat = seat;
       if (cleanCode && cleanName) saveMySeatPref(cleanCode, seat, cleanName);
       const nameEl = document.getElementById("playerNameInput");
-      if (nameEl && roomState.players[seat]) nameEl.value = roomState.players[seat];
+     // if (nameEl && roomState.players[seat]) nameEl.value = roomState.players[seat];
     }
     function autoRejoinBridgeRoom() {
       try {
