@@ -745,25 +745,85 @@ function kickBotTurnIfNeeded() {
   }
 }
 
-    function finalizeTrick(fromRemote = false) {
+     function finalizeTrick(fromRemote = false) {
       if (!pendingWinner) return;
-      if (!fromRemote && roomState.code && !canFinalizeTrick()) return;
-      const { winner, cardsSnapshot, trickNumber } = pendingWinner;
-      if (finalizedTrickNumbers.includes(trickNumber) || (tricksNS + tricksEW) >= 13) { pendingWinner = null; trick = []; busy = false; scheduleRender(); return; }
-      finalizedTrickNumbers.push(trickNumber); pendingWinner = null; const winSide = SEAT_META[winner].side; if (winSide === "NS") tricksNS += 1; else tricksEW += 1;
-      for (const s of SEATS) trickMarks[s].push(SEAT_META[s].side === winSide ? "won" : "lost");
-      lastTrickInfo = `Trik #${trickNumber} (Menang: ${SEAT_META[winner].code}): ` + cardsSnapshot.map(t => `${SEAT_META[t.seat].code} ${t.card.rank}${t.card.suit}`).join(" • ");
-      trick = []; leadSuit = null; turn = winner; busy = false; saveRoomSnapshot();
-      if (!fromRemote) { broadcastRoomEvent({ type: "sync", state: buildSyncPayload("sync") }); pushCloudState("trick_done"); }
-      if (tricksNS + tricksEW >= 13) finishBoard(fromRemote); else { scheduleRender(); kickBotTurnIfNeeded(); }
+      const canAct = fromRemote || !roomState.code || isRoomHost()
+        || (typeof canFinalizeTrick === "function" && canFinalizeTrick())
+        || (contract && roomState.mySeat === contract.declarer);
+      if (!canAct) return;
+
+      const { winner, cardsSnapshot = [], trickNumber } = pendingWinner;
+      if (finalizedTrickNumbers.includes(trickNumber) || (tricksNS + tricksEW) >= 13) {
+        pendingWinner = null;
+        trick = [];
+        leadSuit = null;
+        busy = false;
+        scheduleRender();
+        return;
+      }
+
+      finalizedTrickNumbers.push(trickNumber);
+      pendingWinner = null;
+
+      const winSide = SEAT_META[winner].side;
+      if (winSide === "NS") tricksNS += 1;
+      else tricksEW += 1;
+
+      for (const s of SEATS) {
+        trickMarks[s].push(SEAT_META[s].side === winSide ? "won" : "lost");
+      }
+
+      const snapList = Array.isArray(cardsSnapshot) ? cardsSnapshot : [];
+      lastTrickInfo = `Trik #${trickNumber} (Menang: ${SEAT_META[winner].code}): ` +
+        snapList.map(t => `${SEAT_META[t.seat].code} ${t.card.rank}${t.card.suit}`).join(" • ");
+
+      trick = [];
+      leadSuit = null;
+      turn = winner;
+      busy = false;
+      stateSeq = (Number(stateSeq) || 0) + 1;
+
+      saveRoomSnapshot();
+      if (!fromRemote) {
+        const payload = buildSyncPayload("trick_done");
+        broadcastRoomEvent(payload);
+        pushCloudState("trick_done");
+      }
+
+      if (tricksNS + tricksEW >= 13) finishBoard(fromRemote);
+      else {
+        scheduleRender();
+        kickBotTurnIfNeeded();
+      }
     }
-    function resolveTrick(fromRemote = false) {
-      clearTimers(); busy = true; const trickNumber = tricksNS + tricksEW + 1;
-      if (finalizedTrickNumbers.includes(trickNumber) || trickNumber > 13) { busy = false; return; }
-      pendingWinner = { winner: getCurrentWinningPlay().seat, cardsSnapshot: [...trick], trickNumber };
-      if (!fromRemote) { saveRoomSnapshot(); broadcastRoomEvent({ type: "sync", state: buildSyncPayload("sync") }); pushCloudState("trick_pending"); }
-      scheduleRender(); if (!holdTrick && (!roomState.code || isRoomHost())) resolveTimer = setTimeout(() => { resolveTimer = null; finalizeTrick(false); }, 1600);
+
+      function resolveTrick(fromRemote = false) {
+      clearTimers();
+      busy = true;
+      const trickNumber = tricksNS + tricksEW + 1;
+      if (finalizedTrickNumbers.includes(trickNumber) || trick.length < 4 || trickNumber > 13) {
+        busy = false;
+        return;
+      }
+      const winPlay = getCurrentWinningPlay();
+      if (!winPlay) {
+        busy = false;
+        return;
+      }
+      pendingWinner = { winner: winPlay.seat, cardsSnapshot: [...trick], trickNumber };
+      if (!fromRemote) {
+        stateSeq = (Number(stateSeq) || 0) + 1;
+        saveRoomSnapshot();
+        const payload = buildSyncPayload("trick_pending");
+        broadcastRoomEvent(payload);
+        pushCloudState("trick_pending");
+      }
+      scheduleRender();
+      if (!holdTrick && (!roomState.code || isRoomHost())) {
+        resolveTimer = setTimeout(() => { finalizeTrick(false); }, 650);
+      }
     }
+
     function scoreContractDuplicate(level, suit, tricksMade, dbl, vul) {
       const target = 6 + level, suitKey = SUIT_CODE[suit], kind = suitKey === "NT" ? "NT" : (suitKey === "S" || suitKey === "H") ? "MAJOR" : "MINOR";
       const madeTable = { NOT_VUL: { MINOR: { 7: [70, 140, 230], 8: [90, 280, 460], 9: [110, 380, 660], 10: [130, 480, 860], 11: [150, 580, 1060], 12: [170, 680, 1260], 13: [190, 780, 1460] }, MAJOR: { 7: [80, 160, 520], 8: [110, 470, 640], 9: [140, 570, 740], 10: [420, 690, 890], 11: [450, 790, 1090], 12: [480, 890, 1290], 13: [510, 990, 1490] }, NT: { 7: [90, 180, 560], 8: [120, 490, 680], 9: [400, 600, 800], 10: [430, 700, 900], 11: [460, 800, 1000], 12: [490, 900, 1100], 13: [520, 1000, 1200] } }, VUL: { MINOR: { 7: [70, 340, 230], 8: [90, 380, 760], 9: [110, 570, 940], 10: [130, 770, 1140], 11: [150, 970, 1340], 12: [170, 1170, 1540], 13: [190, 1370, 1740] }, MAJOR: { 7: [80, 180, 720], 8: [110, 670, 840], 9: [140, 790, 1080], 10: [620, 990, 1280], 11: [650, 1190, 1480], 12: [680, 1390, 1680], 13: [710, 1590, 1880] }, NT: { 7: [90, 380, 760], 8: [120, 690, 880], 9: [600, 890, 1080], 10: [630, 1090, 1280], 11: [660, 1290, 1480], 12: [690, 1490, 1680], 13: [720, 1690, 1880] } } };
