@@ -262,7 +262,8 @@
       if (!roomRef || typeof roomRef.on !== "function") return;
 
       this.handler = (snap) => {
-        if (this.publishing || this.applyingRemote) return;
+    if (this.applyingRemote) return;
+
         const val = snap && typeof snap.val === "function" ? snap.val() : null;
         if (!val) return;
         if (val.seats) this.mergeSeatsFromRemote(val.seats);
