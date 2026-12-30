@@ -963,6 +963,44 @@ function kickBotTurnIfNeeded() {
       const nameEl = document.getElementById("playerNameInput");
       if (nameEl && roomState.players[seat]) nameEl.value = roomState.players[seat];
     }
+    function autoRejoinBridgeRoom() {
+      try {
+        const rawSess = localStorage.getItem("nusantara_bridge_last_session");
+        if (!rawSess) return false;
+        const sess = JSON.parse(rawSess);
+        const code = String(sess?.code || "").trim().toUpperCase();
+        if (!code) return false;
+
+        const rawRoom = localStorage.getItem(`nusantara_bridge_room_${code}`);
+        const snap = rawRoom ? JSON.parse(rawRoom) : null;
+        const seat = sess?.seat || snap?.me?.seat || "S";
+        const playerName = sess?.name || snap?.players?.[seat] || "";
+
+        if (sess?.clientId) roomState.clientId = sess.clientId;
+        if (snap?.players) roomState.players = { N: "", E: "", S: "", W: "", ...snap.players };
+        if (snap?.seatOwners) roomState.seatOwners = { N: "", E: "", S: "", W: "", ...snap.seatOwners };
+
+        commitLocalSeatLock(code, seat, playerName, (snap?.hostSeat || seat) === seat, true);
+        roomState.hostSeat = snap?.hostSeat || seat;
+
+        const codeInput = document.getElementById("roomCodeInput") || document.getElementById("codeInput");
+        if (codeInput) codeInput.value = code;
+
+        if (snap && typeof applySnapshotFromRemote === "function") {
+          applySnapshotFromRemote(snap);
+        }
+      if (typeof attachFirebaseRoom === "function") attachFirebaseRoom(code, roomState.hostSeat === seat, seat, playerName);
+
+        else if (typeof attachRoomListeners === "function") attachRoomListeners(code);
+        else if (typeof subscribeRoom === "function") subscribeRoom(code);
+
+        if (typeof syncSeatSelectOptions === "function") syncSeatSelectOptions();
+        if (typeof scheduleRender === "function") scheduleRender();
+        return true;
+      } catch (e) {
+        return false;
+      }
+    }
 
     async function claimSeatAtomic(roomRef, seat, playerName) {
       const cleanName = (playerName || "").trim();
@@ -1275,7 +1313,7 @@ function kickBotTurnIfNeeded() {
     const params = new URLSearchParams(window.location.search);
     if (params.get("boards")) { const b = Number(params.get("boards")); if ([4, 8, 16].includes(b)) { maxBoards = b; document.getElementById("boardCountSelect").value = String(b); } }
     if (params.get("room")) connectRoom(params.get("room"), params.get("host") === "1", params.get("seat") || "", params.get("name") || "");
-    else dealBoard();
+    else if (typeof autoRejoinBridgeRoom !== "function" || !autoRejoinBridgeRoom()) dealBoard();
     (function wireBridgeSyncOnce() {
       if (!window.BridgeSync || window.__bridgeSyncWired) return; window.__bridgeSyncWired = true;
       const origPush = typeof pushCloudState === "function" ? pushCloudState.bind(window) : null, origBuild = typeof buildSyncPayload === "function" ? buildSyncPayload.bind(window) : null;
