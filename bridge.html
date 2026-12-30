@@ -709,35 +709,7 @@
       pendingWinner = d.pendingWinner || null; busy = Boolean(pendingWinner); saveRoomSnapshot(); scheduleRender();
     }
 
-      if (d.maxBoards) { maxBoards = Number(d.maxBoards) || 16; document.getElementById("boardCountSelect").value = String(maxBoards); }
-      if (d.mode) { mode = d.mode; document.getElementById("modeSelect").value = mode; }
-      if (typeof d.boardNum === "number") boardNum = d.boardNum;
-      if (typeof d.matchFinished === "boolean") matchFinished = d.matchFinished;
-      if (d.phase) phase = d.phase;
-      if (d.hands) hands = normalizeHands(d.hands);
-      if (d.boardHcp) boardHcp = { N: 0, E: 0, S: 0, W: 0, ...d.boardHcp };
-      if (d.dealer) dealer = d.dealer;
-      if (d.bidTurn) bidTurn = d.bidTurn;
-      if (d.bids) bids = normalizeArrayMap(d.bids);
-      if (typeof d.passStreak === "number") passStreak = d.passStreak;
-      if (typeof d.dblState === "number") dblState = d.dblState;
-      contract = d.contract || null;
-      if (d.turn) turn = d.turn;
-      leadSuit = d.leadSuit || null;
-      openingLeadDone = Boolean(d.openingLeadDone);
-      if (d.trick) trick = normalizeArrayMap(d.trick);
-      lastTrickInfo = d.lastTrickInfo || null;
-      if (typeof d.tricksNS === "number") tricksNS = d.tricksNS;
-      if (typeof d.tricksEW === "number") tricksEW = d.tricksEW;
-      if (d.trickMarks) trickMarks = normalizeTrickMarks(d.trickMarks);
-      if (d.finalizedTrickNumbers) finalizedTrickNumbers = normalizeArrayMap(d.finalizedTrickNumbers);
-      if (typeof d.totalNS === "number") totalNS = d.totalNS;
-      if (typeof d.totalEW === "number") totalEW = d.totalEW;
-      if (d.scoreLogEntries) { scoreLogEntries = normalizeArrayMap(d.scoreLogEntries); renderScoreLog(); }
-      pendingWinner = d.pendingWinner || null;
-      busy = Boolean(pendingWinner);
-      saveRoomSnapshot();
-      scheduleRender();
+ 
     
      function detachFirebaseRoom() { if (fbRoomRef) { fbRoomRef.off(); fbRoomRef = null; } fbOnline = false; }
     function getOccupiedSeatCount(seatsObj) { return (!seatsObj || typeof seatsObj !== "object") ? 0 : SEATS.filter(s => seatsObj[s] && seatsObj[s].clientId).length; }
