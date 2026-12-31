@@ -228,7 +228,8 @@
       <strong style="color:#f4df8a;">Room 4 Pemain:</strong>
       <input id="playerNameInput" type="text" maxlength="14" value="" placeholder="Nama Anda" style="width:105px;text-transform:none;font-weight:600;" />
       <select id="mySeatSelect" title="Kursi Anda">
-        <option value="S" selected>Kursi S (Anda)</option>
+        <option value="" selected disabled>-- Pilih Kursi --</option>
+        <option value="S">Kursi S</option>
         <option value="N">Kursi U/N</option>
         <option value="E">Kursi T/E</option>
         <option value="W">Kursi B/W</option>
@@ -236,6 +237,7 @@
       <input id="roomCodeInput" type="text" maxlength="6" placeholder="KODE" />
       <button class="primary" id="createRoomBtn">Buat Room</button>
       <button id="joinRoomBtn">Masuk Room</button>
+      <button id="leaveRoomBtn" style="background:#7f1d1d;border-color:#ef4444;color:#fee2e2;font-weight:600;display:none;">Keluar Room</button>
       <button id="copyInviteBtn">Salin Link</button>
       <a id="waInviteLink" href="#" target="_blank" rel="noopener" style="background:#14532d;border-color:#22c55e;color:#dcfce7;font-weight:600;">Undang WA</a>
     </div>
@@ -885,21 +887,30 @@ function kickBotTurnIfNeeded() {
       const humanTurn = (roomState.code ? (bidTurn === roomState.mySeat) : (bidTurn === roomState.mySeat || !isHumanSeat(bidTurn))) && !busy;
       document.getElementById("bidBtn").disabled = !(humanTurn && isHigherBid(selectedLevel, selectedSuit)); document.getElementById("passBtn").disabled = !humanTurn; document.getElementById("dblBtn").disabled = !(humanTurn && canDouble(bidTurn)); document.getElementById("rdblBtn").disabled = !(humanTurn && canRedouble(bidTurn));
     }
-    function getSeatBaseLabel(seat) { return ({ S: "Kursi S (Anda)", N: "Kursi U/N", E: "Kursi T/E", W: "Kursi B/W" })[seat] || `Kursi ${seat}`; }
+    function getSeatBaseLabel(seat) { return ({ S: "Kursi S", N: "Kursi U/N", E: "Kursi T/E", W: "Kursi B/W" })[seat] || `Kursi ${seat}`; }
     function syncSeatSelectOptions() {
       const seatEl = document.getElementById("mySeatSelect"); if (!seatEl) return;
       const owners = roomState.seatOwners || {}, players = roomState.players || {}, isFull = countOccupiedSeats(players, owners) >= 4 && !roomState.seatLocked;
       let firstFree = "";
       for (const opt of seatEl.options) {
+        if (!opt.value) continue;
         const seat = opt.value, owner = String(owners[seat] || "").trim(), name = String(players[seat] || "").trim();
         const mine = owner === roomState.clientId || (roomState.seatLocked && roomState.mySeat === seat);
         const takenOther = !mine && (Boolean(owner) || (Boolean(name) && name.toLowerCase() !== "bot"));
         opt.disabled = takenOther; opt.textContent = mine ? `${getSeatBaseLabel(seat)} • Anda (${name || "Terisi"})` : takenOther ? `${getSeatBaseLabel(seat)} • Terisi` : `${getSeatBaseLabel(seat)} • Kosong`;
         if (!takenOther && !mine && !firstFree) firstFree = seat;
       }
-      if (!roomState.seatLocked) { const cur = [...seatEl.options].find(o => o.value === seatEl.value); if (cur && cur.disabled && firstFree) seatEl.value = firstFree; } else if (roomState.mySeat) seatEl.value = roomState.mySeat;
-      const nameEl = document.getElementById("playerNameInput"), joinBtn = document.getElementById("joinRoomBtn"), createBtn = document.getElementById("createRoomBtn"), noticeEl = document.getElementById("roomNotice");
+      if (!roomState.seatLocked) {
+        const cur = [...seatEl.options].find(o => o.value === seatEl.value);
+        if (!seatEl.value || (cur && cur.disabled)) {
+          seatEl.value = "";
+        }
+      } else if (roomState.mySeat) {
+        seatEl.value = roomState.mySeat;
+      }
+      const nameEl = document.getElementById("playerNameInput"), joinBtn = document.getElementById("joinRoomBtn"), createBtn = document.getElementById("createRoomBtn"), noticeEl = document.getElementById("roomNotice"), leaveBtn = document.getElementById("leaveRoomBtn");
       if (nameEl) nameEl.disabled = Boolean(roomState.seatLocked || isFull); if (seatEl) seatEl.disabled = Boolean(roomState.seatLocked || isFull); if (joinBtn) joinBtn.disabled = Boolean(roomState.seatLocked || isFull); if (createBtn) createBtn.disabled = Boolean(roomState.code && roomState.seatLocked);
+      if (leaveBtn) leaveBtn.style.display = roomState.seatLocked ? "inline-block" : "none";
       if (noticeEl) noticeEl.textContent = isFull ? "Room penuh" : (roomNotice || (roomState.seatLocked ? `Terkunci: ${SEAT_META[roomState.mySeat].code}` : ""));
     }
     function renderRoomChips() { document.getElementById("roomSeatChips").innerHTML = SEATS.map(s => `<span class="seat-chip ${isSeatOccupied(s) ? "taken" : ""}">${SEAT_META[s].code}${roomState.code && s === roomState.hostSeat ? " ★Host" : ""}: ${isSeatOccupied(s) ? `${roomState.players[s] || "Pemain"} (Terisi)` : "Kosong (Bot)"}</span>`).join(""); syncSeatSelectOptions(); }
@@ -988,6 +999,11 @@ function kickBotTurnIfNeeded() {
       if (typeof detachFirebaseRoom === "function") detachFirebaseRoom();
       else if (window.fbRoomRef && typeof window.fbRoomRef.off === "function") { window.fbRoomRef.off(); window.fbRoomRef = null; }
 
+      try {
+        localStorage.removeItem("nusantara_bridge_last_session");
+        if (roomState.code) localStorage.removeItem("nusantara_bridge_room_" + roomState.code);
+      } catch (_) {}
+
       roomState.code = "";
       roomState.hostSeat = "";
       roomState.mySeat = "";
@@ -1003,8 +1019,15 @@ function kickBotTurnIfNeeded() {
       if (codeEl) { codeEl.value = ""; codeEl.readOnly = false; }
       const nameEl = document.getElementById("playerNameInput");
       const seatEl = document.getElementById("mySeatSelect");
-      if (nameEl) nameEl.disabled = false;
-      if (seatEl) seatEl.disabled = false;
+      if (nameEl) { nameEl.disabled = false; nameEl.value = ""; }
+      if (seatEl) { seatEl.disabled = false; seatEl.value = ""; }
+      const leaveBtn = document.getElementById("leaveRoomBtn");
+      if (leaveBtn) leaveBtn.style.display = "none";
+      const createBtn = document.getElementById("createRoomBtn");
+      const joinBtn = document.getElementById("joinRoomBtn");
+      if (createBtn) createBtn.disabled = false;
+      if (joinBtn) joinBtn.disabled = false;
+
       renderScoreLog();
       syncSeatSelectOptions();
       scheduleRender();
@@ -1357,18 +1380,14 @@ function kickBotTurnIfNeeded() {
     document.getElementById("kickBotBtn").onclick = () => forceRunBotNow();
     document.getElementById("newBoardBtn").onclick = () => { if (roomState.code && !isRoomHost()) return; if (matchFinished) { boardNum = 1; matchFinished = false; totalNS = 0; totalEW = 0; scoreLogEntries = []; renderScoreLog(); } else boardNum += 1; dealBoard(); };
       document.getElementById("createRoomBtn").onclick = async () => {
-      if (roomState.code && roomState.seatLocked) {
-        leaveCurrentRoom();
-        const nameEl = document.getElementById("playerNameInput");
-        const seatEl = document.getElementById("mySeatSelect");
-        if (nameEl) { nameEl.disabled = false; nameEl.value = ""; nameEl.focus(); }
-        if (seatEl) { seatEl.disabled = false; }
-        return;
-      }
       const nameEl = document.getElementById("playerNameInput");
       const seatEl = document.getElementById("mySeatSelect");
-      const name = (nameEl ? nameEl.value : "").trim(), seat = seatEl ? seatEl.value : "S";
-      if (!name) { roomNotice = "Isi nama Anda dulu sebelum buat room."; scheduleRender(); return; }
+      const name = (nameEl ? nameEl.value : "").trim(), seat = seatEl ? seatEl.value : "";
+      if (!name || !seat || !SEATS.includes(seat)) {
+        roomNotice = "Isi nama dan kursi terlebih dahulu";
+        scheduleRender();
+        return;
+      }
       scoreLogEntries = []; totalNS = 0; totalEW = 0; renderScoreLog();
       const chars = "ABCDEFGHJKLMNPQRSTUVWXYZ23456789"; let code = ""; for (let i = 0; i < 6; i++) code += chars[Math.floor(Math.random() * chars.length)];
       roomState.hostSeat = seat;
@@ -1385,10 +1404,22 @@ function kickBotTurnIfNeeded() {
 
     document.getElementById("joinRoomBtn").onclick = async () => {
       const code = (document.getElementById("roomCodeInput").value || "").trim().toUpperCase(), name = (document.getElementById("playerNameInput").value || "").trim(), seat = document.getElementById("mySeatSelect").value;
-      if (code.length < 4) return;
-      if (!name) { roomNotice = "Isi nama Anda dulu sebelum masuk room."; scheduleRender(); return; }
+      if (code.length < 4) {
+        roomNotice = "Masukkan kode room yang valid";
+        scheduleRender();
+        return;
+      }
+      if (!name || !seat || !SEATS.includes(seat)) {
+        roomNotice = "Isi nama dan kursi terlebih dahulu";
+        scheduleRender();
+        return;
+      }
       if (fbDb) { const res = await claimSeatAtomic(fbDb.ref("rooms/" + code), seat, name); if (!res.ok) return; connectRoom(code, false, res.seat, name); }
       else connectRoom(code, false, seat, name);
+    };
+
+    document.getElementById("leaveRoomBtn").onclick = () => {
+      leaveCurrentRoom();
     };
 
     document.getElementById("copyInviteBtn").onclick = async () => {
