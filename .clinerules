@@ -1,0 +1,10 @@
+# .clinerules - Pusat Permainan Nusantara
+
+Aturan kerja untuk Cline di proyek ini:
+
+1. **Dilarang Otomatis Git Commands**: Dilarang menjalankan `git add`, `git commit`, atau `git push` secara otomatis tanpa izin eksplisit dari pengguna.
+2. **Pengecekan Sebelum Upload ke GitHub**: Setiap kali pengguna meminta upload ke GitHub:
+   - Jalankan `git status` terlebih dahulu.
+   - Tampilkan daftar file yang akan di-upload dengan bahasa yang sederhana.
+   - Jangan pernah menyertakan file cadangan atau file `temp_image`.
+3. **Persetujuan Git Push**: Selalu tunggu persetujuan / konfirmasi dari pengguna sebelum menjalankan `git push` ke GitHub.
