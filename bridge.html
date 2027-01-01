@@ -508,15 +508,21 @@ function getPairControllerSeat(seat) {
   return decl;
 }
 
- function isCardFaceUp(seat) {
+function isCardFaceUp(seat) {
   if (phase === "finished" || matchFinished) return true;
   if (roomState.code && !cardsRevealed) return false;
-  if (roomState.code) {
+  if (roomState.code && phase === "playing" && contract) {
     if (seat === roomState.mySeat) return true;
-    if (phase === "playing" && contract && seat === contract.dummy) {
-      return true;
-    }
-    return false;
+    if (seat === contract.dummy) return true;
+    const decl = contract.declarer;
+    const dummy = contract.dummy || partnerOf(decl);
+    const declHuman = isHumanSeat(decl);
+    const dummyHuman = isHumanSeat(dummy);
+    // Kasus 2a & 2c: Jika Declarer = Bot & Dummy = Manusia, di layar manusia (Dummy), kartu Declarer Bot wajib tampil TERBUKA.
+    // Di layar lawan, kartu Declarer Bot tetap tertutup.
+    if (!declHuman && dummyHuman && roomState.mySeat === dummy && seat === decl) return true;
+    // Jika Declarer = Manusia & Dummy = Manusia/Bot, Declarer manusia melihat semua kartunya sendiri dan dummy.
+    if (declHuman && roomState.mySeat === decl && (seat === decl || seat === dummy)) return true;
   }
   return seat === roomState.mySeat || seat === "S" || (phase === "playing" && contract && seat === contract.dummy);
 }
