@@ -482,15 +482,8 @@ function isHumanControlledSeat(seat) {
   const dummyHuman = isHumanSeat(dummy);
 
   if (seat === decl || seat === dummy) {
-    // Sesuai aturan partner & declarer / dummy control:
-    // 1. Jika Declarer adalah manusia (misal S) dan Dummy adalah manusia atau bot, Declarer (S) mengontrol kedua tangan (Declarer & Dummy).
-    // 2. Jika Declarer adalah bot dan Dummy adalah manusia, pemain manusia di kursi Dummy mengontrol KEDUA tangan (Declarer bot & Dummy).
-    // 3. Jika kedua-duanya manusia, masing-masing memainkan kursinya sendiri.
-    // 4. Jika keduanya bot, Host atau bot pair yang menjalankan.
-    if (declHuman && roomState.mySeat === decl) return true;
-    if (dummyHuman && roomState.mySeat === dummy) return true;
-    if (declHuman && !dummyHuman && roomState.mySeat === decl) return true;
-    if (!declHuman && dummyHuman && roomState.mySeat === dummy) return true;
+    if (declHuman) return roomState.mySeat === decl;
+    if (dummyHuman) return roomState.mySeat === dummy;
     return false;
   }
   return seat === roomState.mySeat;
@@ -511,21 +504,21 @@ function getPairControllerSeat(seat) {
 
 function isCardFaceUp(seat) {
   if (phase === "finished" || matchFinished) return true;
-  if (roomState.code && !cardsRevealed) return false;
-  if (roomState.code && phase === "playing" && contract) {
+  const leadDropped = Boolean(openingLeadDone || (Array.isArray(trick) && trick.length > 0) || (tricksNS + tricksEW) > 0);
+  const isOnline = Boolean(roomState.code || roomState.seatLocked || fbOnline);
+  if (isOnline) {
+    if (!cardsRevealed) return false;
     if (seat === roomState.mySeat) return true;
-    if (seat === contract.dummy) return true;
-    const decl = contract.declarer;
-    const dummy = contract.dummy || partnerOf(decl);
-    const declHuman = isHumanSeat(decl);
-    const dummyHuman = isHumanSeat(dummy);
-    // Kasus 2a & 2c: Jika Declarer = Bot & Dummy = Manusia, di layar manusia (Dummy), kartu Declarer Bot wajib tampil TERBUKA.
-    // Di layar lawan, kartu Declarer Bot tetap tertutup.
-    if (!declHuman && dummyHuman && roomState.mySeat === dummy && seat === decl) return true;
-    // Jika Declarer = Manusia & Dummy = Manusia/Bot, Declarer manusia melihat semua kartunya sendiri dan dummy.
-    if (declHuman && roomState.mySeat === decl && (seat === decl || seat === dummy)) return true;
+    if (phase === "playing" && contract) {
+      const decl = contract.declarer;
+      const dummy = contract.dummy || partnerOf(decl);
+      if (seat === dummy && leadDropped) return true;
+      if (!isHumanSeat(decl) && isHumanSeat(dummy) && roomState.mySeat === dummy && seat === decl) return true;
+    }
+    return false;
   }
-  return seat === roomState.mySeat || seat === "S" || (phase === "playing" && contract && seat === contract.dummy);
+  const localSeat = roomState.mySeat || "S";
+  return seat === localSeat || (phase === "playing" && contract && leadDropped && seat === (contract.dummy || partnerOf(contract.declarer)));
 }
 
     function sortHands(trumpSuit = null) {
