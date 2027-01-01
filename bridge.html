@@ -472,6 +472,29 @@
     function nextSeat(seat) { return SEATS[(SEATS.indexOf(seat) + 1) % 4]; }
     function partnerOf(seat) { return SEATS[(SEATS.indexOf(seat) + 2) % 4]; }
 
+function isHumanControlledSeat(seat) {
+  if (!seat) return false;
+  if (phase !== "playing" || !contract) return seat === roomState.mySeat;
+  const decl = contract.declarer;
+  const dummy = contract.dummy || partnerOf(decl);
+  const declHuman = isHumanSeat(decl);
+  const dummyHuman = isHumanSeat(dummy);
+
+  if (seat === decl || seat === dummy) {
+    // Sesuai aturan partner & declarer / dummy control:
+    // 1. Jika Declarer adalah manusia (misal S) dan Dummy adalah manusia atau bot, Declarer (S) mengontrol kedua tangan (Declarer & Dummy).
+    // 2. Jika Declarer adalah bot dan Dummy adalah manusia, pemain manusia di kursi Dummy mengontrol KEDUA tangan (Declarer bot & Dummy).
+    // 3. Jika kedua-duanya manusia, masing-masing memainkan kursinya sendiri.
+    // 4. Jika keduanya bot, Host atau bot pair yang menjalankan.
+    if (declHuman && roomState.mySeat === decl) return true;
+    if (dummyHuman && roomState.mySeat === dummy) return true;
+    if (declHuman && !dummyHuman && roomState.mySeat === decl) return true;
+    if (!declHuman && dummyHuman && roomState.mySeat === dummy) return true;
+    return false;
+  }
+  return seat === roomState.mySeat;
+}
+
 function getPairControllerSeat(seat) {
   if (!seat || !contract) return seat;
   const decl = contract.declarer;
@@ -479,20 +502,10 @@ function getPairControllerSeat(seat) {
   if (seat !== decl && seat !== dummy) return seat;
 
   const declHuman = isHumanSeat(decl);
-  const partnerHuman = isHumanSeat(partnerOf(decl));
-  if (declHuman || partnerHuman) return declHuman ? decl : partnerOf(decl);
-  return decl; // Keduanya bot -> bot declarer pegang dummy (bukan host)
-}
-
-function isHumanControlledSeat(seat) {
-  if (!seat) return false;
-  if (phase !== "playing" || !contract) return seat === roomState.mySeat;
-  const decl = contract.declarer;
-  const dummy = contract.dummy || partnerOf(decl);
-  if (seat === decl || seat === dummy) {
-    return isHumanSeat(decl) && roomState.mySeat === decl;
-  }
-  return seat === roomState.mySeat;
+  const dummyHuman = isHumanSeat(dummy);
+  if (declHuman) return decl;
+  if (dummyHuman) return dummy;
+  return decl;
 }
 
  function isCardFaceUp(seat) {
@@ -678,7 +691,17 @@ function isHumanControlledSeat(seat) {
       if (!legalCards(seat).some(c => c.suit === card.suit && c.rank === card.rank)) return;
       hands[seat].splice(idx, 1); if (!leadSuit) leadSuit = card.suit; if (!openingLeadDone) openingLeadDone = true; trick.push({ seat, card });
       if (trick.length === 4) resolveTrick(fromRemote);
-      else { turn = nextSeat(seat); if (!fromRemote) { saveRoomSnapshot(); broadcastRoomEvent({ type: "play", seat, card, state: buildSyncPayload("sync") }); pushCloudState("play"); } scheduleRender(); if (!isHumanControlledSeat(turn) && !isHumanSeat(turn) && (!roomState.code || isRoomHost())) scheduleBotPlay(); }
+      else {
+        turn = nextSeat(seat);
+        if (!fromRemote) {
+          stateSeq += 1;
+          saveRoomSnapshot();
+          broadcastRoomEvent({ type: "play", seat, card, state: buildSyncPayload("play") });
+          pushCloudState("play");
+        }
+        scheduleRender();
+        kickBotTurnIfNeeded();
+      }
     }
     function beats(c, t, trump) { const cT = trump && c.suit === trump, tT = trump && t.suit === trump; return (cT && !tT) || (cT === tT && c.suit === t.suit && RANK_VAL[c.rank] > RANK_VAL[t.rank]); }
     function getCurrentWinningPlay() { const trump = contract.suit === "NT" ? null : contract.suit; let w = trick[0]; for (const item of trick.slice(1)) if (beats(item.card, w.card, trump)) w = item; return w; }
@@ -716,6 +739,11 @@ function scheduleBotPlay() {
     busy = false;
     return;
   }
+  // Pastikan HANYA Host yang menjalankan bot jika room online, kecuali single player lokal
+  if (roomState.code && !isRoomHost()) {
+    busy = false;
+    return;
+  }
   const ctrl = getPairControllerSeat(turn);
   const botOwnsTurn = !isHumanSeat(ctrl) || isBotPairPlayingTurn();
   if (!botOwnsTurn || !canRunBotHere()) {
@@ -730,7 +758,10 @@ function scheduleBotPlay() {
     if (!legal.length) return;
     const chosen = chooseSmartBotCard(turn, legal);
     const idx = hands[turn].findIndex(c => c.suit === chosen.suit && c.rank === chosen.rank);
-    if (idx >= 0) playCard(turn, idx, true);
+    if (idx >= 0) {
+      // Saat bot jalan di Host, panggil playCard dengan fromRemote=false (atau true tapi trigger pushCloudState explicit agar langsung dikirim ke Firebase)
+      playCard(turn, idx, false);
+    }
   }, 360);
 }
 
@@ -1205,6 +1236,9 @@ function kickBotTurnIfNeeded() {
         finally { suppressRemotePublish = false; }
         kickBotTurnIfNeeded();
         if (phase === "playing" && contract && !pendingWinner && trick.length === 4) resolveTrick(true);
+        if (phase === "playing" && contract && !pendingWinner && !isHumanControlledSeat(turn) && !isHumanSeat(turn) && (!roomState.code || isRoomHost())) {
+          scheduleBotPlay();
+        }
       });
     }
 
@@ -1279,7 +1313,7 @@ function kickBotTurnIfNeeded() {
           } else if (d.type === "bid") {
             submitBid(d.seat, d.level, d.suit, d.action, true);
           } else if (d.type === "play" && d.card) {
-            if (d.state) { applySnapshotFromRemote(d.state); return; }
+            if (d.state) { applySnapshotFromRemote(d.state); kickBotTurnIfNeeded(); return; }
             const idx = hands[d.seat].findIndex(c => c.suit === d.card.suit && c.rank === d.card.rank);
             if (idx >= 0) playCard(d.seat, idx, true);
           }
