@@ -440,7 +440,8 @@
       if (!roomState.code) return;
       if (suppressRemotePublish && type !== "phase_playing") return;
       if (fbDb && fbRoomRef) {
-        stateSeq = (Number(stateSeq) || 0) + 1;
+        stateSeq = Math.max(Number(stateSeq) || 0, Number(window.BridgeSync?.lastAppliedSeq || 0)) + 1;
+        if (window.BridgeSync) window.BridgeSync.lastAppliedSeq = Math.max(window.BridgeSync.lastAppliedSeq || 0, stateSeq);
         const payload = buildSyncPayload(type);
         fbRoomRef.child("state").set(payload).catch((e) => console.error("Firebase set error:", e));
       }
@@ -646,15 +647,16 @@ function isCardFaceUp(seat) {
       contract = { level: isGame ? (suit === "NT" ? 3 : 4) : 1, suit, declarer, dummy, isGame, dbl: 0, vul: getBoardVul(boardNum)[side], mini: true };
       bids = [{ seat: declarer, level: contract.level, suit }]; cardsRevealed = true; phase = "playing"; openingLeadDone = false; turn = nextSeat(declarer);
       sortHands(suit); render(); saveRoomSnapshot(); pushCloudState("phase_playing");
-      if (!isHumanControlledSeat(turn) && !isHumanSeat(turn) && (!roomState.code || isRoomHost())) scheduleBotPlay();
+      kickBotTurnIfNeeded();
     }
     function isHigherBid(level, suit) { const last = [...bids].reverse().find(b => b.level); return !last || (level !== last.level ? level > last.level : BID_SUITS.indexOf(suit) > BID_SUITS.indexOf(last.suit)); }
     function canDouble(seat) { const last = [...bids].reverse().find(b => b.level); return Boolean(last) && dblState === 0 && SEAT_META[seat].side !== SEAT_META[last.seat].side; }
     function canRedouble(seat) { const last = [...bids].reverse().find(b => b.level); return Boolean(last) && dblState === 1 && SEAT_META[seat].side === SEAT_META[last.seat].side; }
-    function submitBid(seat, level, suit, action = "bid", fromRemote = false) {
+    function submitBid(seat, level, suit, action = "bid", fromRemote = false, isBot = false) {
       if (phase !== "bidding" || seat !== bidTurn || matchFinished) return;
       if (roomState.code && !cardsRevealed) return;
-      if (!fromRemote && roomState.code && seat !== roomState.mySeat) return;
+      if (!fromRemote && !isBot && roomState.code && seat !== roomState.mySeat) return;
+      if (isBot && roomState.code && !isRoomHost()) return;
       if (action === "pass") { bids.push({ seat, pass: true }); passStreak += 1; }
       else if (action === "dbl") { if (!canDouble(seat)) return; dblState = 1; bids.push({ seat, dbl: "X" }); passStreak = 0; }
       else if (action === "rdbl") { if (!canRedouble(seat)) return; dblState = 2; bids.push({ seat, dbl: "XX" }); passStreak = 0; }
@@ -668,7 +670,7 @@ function isCardFaceUp(seat) {
         phase = "playing"; openingLeadDone = false; turn = nextSeat(declarer); busy = false; stateSeq += 1;
         sortHands(contract.suit); render(); saveRoomSnapshot();
         if (!fromRemote) { broadcastRoomEvent(buildSyncPayload("phase_playing")); pushCloudState("phase_playing"); }
-        if (!isHumanControlledSeat(turn) && !isHumanSeat(turn) && (!roomState.code || isRoomHost())) scheduleBotPlay();
+        kickBotTurnIfNeeded();
         return;
       }
       bidTurn = nextSeat(bidTurn); scheduleRender(); saveRoomSnapshot();
@@ -683,17 +685,18 @@ function isCardFaceUp(seat) {
         botTimer = null; busy = false;
         if (phase !== "bidding" || isHumanSeat(bidTurn)) return;
         const seat = bidTurn, pts = boardHcp[seat], cnt = shapeCounts(hands[seat]), last = [...bids].reverse().find(b => b.level), side = SEAT_META[seat].side, partnerLast = [...bids].reverse().find(b => b.level && SEAT_META[b.seat].side === side);
-        if (!last && pts >= 12) { const bal = Object.values(cnt).every(v => v >= 2), openSuit = (pts >= 16 && pts <= 18 && bal) ? "NT" : ["♠", "♥", "♦", "♣"].sort((a, b) => cnt[b] - cnt[a])[0]; if (isHigherBid(1, openSuit)) { submitBid(seat, 1, openSuit, "bid", true); return; } }
-        else if (last && SEAT_META[last.seat].side !== side && pts >= 13 && last.level === 1) { const over = ["♠", "♥", "♦", "♣"].find(s => cnt[s] >= 5 && isHigherBid(1, s)); if (over) { submitBid(seat, 1, over, "bid", true); return; } }
-        else if (partnerLast && pts >= 8 && last && last.level < 3) { const suit = cnt[partnerLast.suit] >= 4 ? partnerLast.suit : (cnt["♠"] >= 4 ? "♠" : "NT"), lvl = last.level + 1; if (lvl <= 3 && isHigherBid(lvl, suit)) { submitBid(seat, lvl, suit, "bid", true); return; } }
-        submitBid(seat, null, null, "pass", true);
+        if (!last && pts >= 12) { const bal = Object.values(cnt).every(v => v >= 2), openSuit = (pts >= 16 && pts <= 18 && bal) ? "NT" : ["♠", "♥", "♦", "♣"].sort((a, b) => cnt[b] - cnt[a])[0]; if (isHigherBid(1, openSuit)) { submitBid(seat, 1, openSuit, "bid", false, true); return; } }
+        else if (last && SEAT_META[last.seat].side !== side && pts >= 13 && last.level === 1) { const over = ["♠", "♥", "♦", "♣"].find(s => cnt[s] >= 5 && isHigherBid(1, s)); if (over) { submitBid(seat, 1, over, "bid", false, true); return; } }
+        else if (partnerLast && pts >= 8 && last && last.level < 3) { const suit = cnt[partnerLast.suit] >= 4 ? partnerLast.suit : (cnt["♠"] >= 4 ? "♠" : "NT"), lvl = last.level + 1; if (lvl <= 3 && isHigherBid(lvl, suit)) { submitBid(seat, lvl, suit, "bid", false, true); return; } }
+        submitBid(seat, null, null, "pass", false, true);
       }, 360);
     }
     function legalCards(seat) { const hand = hands[seat]; if (!leadSuit) return hand; const same = hand.filter(c => c.suit === leadSuit); return same.length ? same : hand; }
     function canPlayCard(seat, card) { return phase === "playing" && !busy && !pendingWinner && contract && !matchFinished && seat === turn && isHumanControlledSeat(seat); }
-    function playCard(seat, idx, fromRemote = false) {
+    function playCard(seat, idx, fromRemote = false, isBot = false) {
       const card = hands[seat]?.[idx]; if (!card || phase !== "playing" || seat !== turn || pendingWinner) return;
-      if (!fromRemote && roomState.code && !isHumanControlledSeat(seat)) return;
+      if (!fromRemote && !isBot && roomState.code && !isHumanControlledSeat(seat)) return;
+      if (isBot && roomState.code && !isRoomHost()) return;
       if (!legalCards(seat).some(c => c.suit === card.suit && c.rank === card.rank)) return;
       hands[seat].splice(idx, 1); if (!leadSuit) leadSuit = card.suit; if (!openingLeadDone) openingLeadDone = true; trick.push({ seat, card });
       if (trick.length === 4) resolveTrick(fromRemote);
@@ -734,9 +737,7 @@ function isCardFaceUp(seat) {
 }
 
 function canRunBotHere() {
-  if (!roomState.code) return true;
-  if (isRoomHost()) return true;
-  return isBotPairPlayingTurn();
+  return !roomState.code || isRoomHost();
 }
 
 function scheduleBotPlay() {
@@ -745,7 +746,6 @@ function scheduleBotPlay() {
     busy = false;
     return;
   }
-  // Pastikan HANYA Host yang menjalankan bot jika room online, kecuali single player lokal
   if (roomState.code && !isRoomHost()) {
     busy = false;
     return;
@@ -765,8 +765,7 @@ function scheduleBotPlay() {
     const chosen = chooseSmartBotCard(turn, legal);
     const idx = hands[turn].findIndex(c => c.suit === chosen.suit && c.rank === chosen.rank);
     if (idx >= 0) {
-      // Saat bot jalan di Host, panggil playCard dengan fromRemote=false (atau true tapi trigger pushCloudState explicit agar langsung dikirim ke Firebase)
-      playCard(turn, idx, false);
+      playCard(turn, idx, false, true);
     }
   }, 360);
 }
@@ -1032,6 +1031,7 @@ function kickBotTurnIfNeeded() {
     
      function detachFirebaseRoom() { if (fbRoomRef) { fbRoomRef.off(); fbRoomRef = null; } fbOnline = false; }
          function leaveCurrentRoom() {
+      if (window.BridgeSync && typeof window.BridgeSync.reset === "function") window.BridgeSync.reset();
       if (roomState.channel) { roomState.channel.close(); roomState.channel = null; }
       if (typeof detachFirebaseRoom === "function") detachFirebaseRoom();
       else if (window.fbRoomRef && typeof window.fbRoomRef.off === "function") { window.fbRoomRef.off(); window.fbRoomRef = null; }
@@ -1075,6 +1075,9 @@ function kickBotTurnIfNeeded() {
       const cleanCode = String(code || roomState.code || "").trim().toUpperCase();
       const cleanName = String(playerName || "").trim();
       if (!SEATS.includes(seat)) return;
+      if (cleanCode) {
+        roomState.code = cleanCode;
+      }
       roomState.seatOwners = { ...(roomState.seatOwners || {}), [seat]: roomState.clientId };
       roomState.players = { ...(roomState.players || {}), [seat]: cleanName || roomState.players?.[seat] || "" };
       roomState.mySeat = seat;
@@ -1096,6 +1099,7 @@ function kickBotTurnIfNeeded() {
         const sess = JSON.parse(rawSess);
         const code = String(sess?.code || "").trim().toUpperCase();
         if (!code) return false;
+        roomState.code = code;
 
         const rawRoom = localStorage.getItem(`nusantara_bridge_room_${code}`);
         const snap = rawRoom ? JSON.parse(rawRoom) : null;
@@ -1146,6 +1150,7 @@ function kickBotTurnIfNeeded() {
       return { ok: true, seat: finalSeat };
     }
       function attachFirebaseRoom(code, isHost, finalSeat, finalName) {
+      if (code) roomState.code = String(code).trim().toUpperCase();
       detachFirebaseRoom(); if (!fbDb) return;
       fbRoomRef = fbDb.ref("rooms/" + code); fbOnline = true;
       if (window.BridgeSync) window.BridgeSync.ref = fbRoomRef;
@@ -1234,7 +1239,8 @@ function kickBotTurnIfNeeded() {
 
       fbRoomRef.child("state").on("value", snap => {
         const d = snap.val(); if (!d) return;
-        const sig = `${d.seq || 0}|${d.boardNum}|${d.phase}|${d.cardsRevealed}|${d.bidTurn}|${d.turn}|${(d.trick || []).length}|${d.tricksNS}|${d.tricksEW}`;
+        const lastBid = Array.isArray(d.bids) && d.bids.length ? d.bids[d.bids.length - 1] : null;
+        const sig = `${d.seq || 0}|${d.boardNum}|${d.phase}|${d.cardsRevealed}|${d.bidTurn}|${d.turn}|${Array.isArray(d.bids) ? d.bids.length : 0}|${JSON.stringify(lastBid)}|${(d.trick || []).length}|${d.pendingWinner?.trickNumber || 0}|${d.tricksNS}|${d.tricksEW}`;
         if (sig === lastStateSig) return;
         lastStateSig = sig;
         suppressRemotePublish = true;
@@ -1252,6 +1258,9 @@ function kickBotTurnIfNeeded() {
       const cleanCode = String(code || "").toUpperCase();
       const prevCode = String(roomState.code || "").toUpperCase();
       const isSameRoom = Boolean(prevCode && prevCode === cleanCode);
+      if (!isSameRoom && window.BridgeSync && typeof window.BridgeSync.reset === "function") {
+        window.BridgeSync.reset();
+      }
       const prevLockedSeat = (roomState.seatLocked && SEATS.includes(roomState.mySeat)) ? roomState.mySeat : "";
       const prevName = prevLockedSeat ? (roomState.players?.[prevLockedSeat] || "") : "";
 
@@ -1474,8 +1483,6 @@ function kickBotTurnIfNeeded() {
     else if (typeof autoRejoinBridgeRoom !== "function" || !autoRejoinBridgeRoom()) dealBoard();
     (function wireBridgeSyncOnce() {
       if (!window.BridgeSync || window.__bridgeSyncWired) return; window.__bridgeSyncWired = true;
-      const origPush = typeof pushCloudState === "function" ? pushCloudState.bind(window) : null, origBuild = typeof buildSyncPayload === "function" ? buildSyncPayload.bind(window) : null;
-      if (origPush) window.pushCloudState = function(reason = "sync") { return (window.fbRoomRef && window.roomState && window.roomState.code && window.BridgeSync.publish(reason, origPush, origBuild)) ? true : origPush(reason); };
     })();
  </script>
 </body>

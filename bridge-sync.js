@@ -18,6 +18,24 @@
     ref: null,
     handler: null,
 
+    reset() {
+      this.lastAppliedSeq = 0;
+      this.lastPublishedSig = "";
+      this.publishing = false;
+      this.applyingRemote = false;
+      clearTimeout(this.publishCooldownTimer);
+      clearTimeout(this.renderTimer);
+      clearTimeout(this.botTimer);
+      clearTimeout(this._botTimer);
+      this.renderTimer = null;
+      this.botTimer = null;
+      this._botTimer = null;
+      this.roomCode = null;
+      this.isHost = false;
+      this.ref = null;
+      this.handler = null;
+    },
+
     readSeq(state) {
       if (!state || typeof state !== "object") return 0;
       return Number(state.seq ?? state.stateSeq ?? state.revision ?? 0) || 0;
