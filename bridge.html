@@ -718,8 +718,8 @@ function isCardFaceUp(seat) {
     function canFinalizeTrick() {
       if (!pendingWinner) return false;
       if (!roomState.code) return true;
-      const winner = pendingWinner.winner;
-      return isHumanSeat(winner) ? (roomState.mySeat === winner) : isRoomHost();
+      const ctrl = getPairControllerSeat(pendingWinner.winner);
+      return isHumanSeat(ctrl) ? (roomState.mySeat === ctrl) : isRoomHost();
     }
  function isBotPairPlayingTurn() {
   if (phase !== "playing" || !contract || pendingWinner) return false;
@@ -980,7 +980,7 @@ function kickBotTurnIfNeeded() {
       if (d.dealer) dealer = d.dealer;
       if (d.bidTurn) bidTurn = d.bidTurn;
 
-      bids = Array.isArray(d.bids) ? normalizeArrayMap(d.bids) : (isNewBoard ? [] : bids);
+      bids = d.bids ? normalizeArrayMap(d.bids) : [];
       if (typeof d.passStreak === "number") passStreak = d.passStreak;
       if (typeof d.dblState === "number") dblState = d.dblState;
       contract = d.contract || null;
@@ -988,8 +988,8 @@ function kickBotTurnIfNeeded() {
       leadSuit = d.leadSuit || null;
       openingLeadDone = Boolean(d.openingLeadDone);
 
-      trick = Array.isArray(d.trick) ? normalizeArrayMap(d.trick) : (isNewBoard ? [] : trick);
-      lastTrickInfo = d.lastTrickInfo || (isNewBoard ? null : lastTrickInfo);
+      trick = d.trick ? normalizeArrayMap(d.trick) : [];
+      lastTrickInfo = d.lastTrickInfo || null;
 
       if (typeof d.tricksNS === "number") tricksNS = d.tricksNS;
       else if (isNewBoard) tricksNS = 0;
@@ -999,9 +999,7 @@ function kickBotTurnIfNeeded() {
       trickMarks = d.trickMarks
         ? normalizeTrickMarks(d.trickMarks)
         : (isNewBoard ? { N: [], E: [], S: [], W: [] } : trickMarks);
-      finalizedTrickNumbers = Array.isArray(d.finalizedTrickNumbers)
-        ? d.finalizedTrickNumbers.slice()
-        : (isNewBoard ? [] : finalizedTrickNumbers);
+      finalizedTrickNumbers = d.finalizedTrickNumbers ? normalizeArrayMap(d.finalizedTrickNumbers) : [];
 
           if (typeof d.totalNS === "number") totalNS = d.totalNS;
       if (typeof d.totalEW === "number") totalEW = d.totalEW;
@@ -1191,7 +1189,8 @@ function kickBotTurnIfNeeded() {
         }
 
         if (cloudState) {
-          lastStateSig = `${cloudState.seq || 0}|${cloudState.boardNum}|${cloudState.phase}|${cloudState.cardsRevealed}|${cloudState.bidTurn}|${cloudState.turn}|${(cloudState.trick || []).length}|${cloudState.tricksNS}|${cloudState.tricksEW}`;
+          const lastCloudBid = Array.isArray(cloudState.bids) && cloudState.bids.length ? cloudState.bids[cloudState.bids.length - 1] : null;
+          lastStateSig = `${cloudState.seq || 0}|${cloudState.boardNum}|${cloudState.phase}|${cloudState.cardsRevealed}|${cloudState.bidTurn}|${cloudState.turn}|${Array.isArray(cloudState.bids) ? cloudState.bids.length : 0}|${JSON.stringify(lastCloudBid)}|${normalizeArrayMap(cloudState.trick).length}|${cloudState.pendingWinner ? cloudState.pendingWinner.trickNumber : 0}|${cloudState.tricksNS}|${cloudState.tricksEW}`;
           applySnapshotFromRemote(cloudState);
           if (roomState.seatLocked && SEATS.includes(roomState.mySeat)) {
             commitLocalSeatLock(code, roomState.mySeat, roomState.players?.[roomState.mySeat] || finalName, isHost && !cloudState, true);
@@ -1233,7 +1232,7 @@ function kickBotTurnIfNeeded() {
       fbRoomRef.child("state").on("value", snap => {
         const d = snap.val(); if (!d) return;
         const lastBid = Array.isArray(d.bids) && d.bids.length ? d.bids[d.bids.length - 1] : null;
-        const sig = `${d.seq || 0}|${d.boardNum}|${d.phase}|${d.cardsRevealed}|${d.bidTurn}|${d.turn}|${Array.isArray(d.bids) ? d.bids.length : 0}|${JSON.stringify(lastBid)}|${(d.trick || []).length}|${d.pendingWinner?.trickNumber || 0}|${d.tricksNS}|${d.tricksEW}`;
+        const sig = `${d.seq || 0}|${d.boardNum}|${d.phase}|${d.cardsRevealed}|${d.bidTurn}|${d.turn}|${Array.isArray(d.bids) ? d.bids.length : 0}|${JSON.stringify(lastBid)}|${normalizeArrayMap(d.trick).length}|${d.pendingWinner ? d.pendingWinner.trickNumber : 0}|${d.tricksNS}|${d.tricksEW}`;
         if (sig === lastStateSig) return;
         lastStateSig = sig;
         suppressRemotePublish = true;
@@ -1374,8 +1373,9 @@ function kickBotTurnIfNeeded() {
       for (const seat of SEATS) { const slotEl = document.getElementById("slot-" + seat), played = trick.find(t => t.seat === seat); slotEl.innerHTML = ""; if (played) { const tag = document.createElement("span"); tag.className = "slot-tag"; tag.textContent = SEAT_META[seat].code; slotEl.appendChild(tag); slotEl.appendChild(buildCardElement(played.card, "disabled")); } }
       const trickActionEl = document.getElementById("trickAction");
       if (pendingWinner) {
+        const ctrl = getPairControllerSeat(pendingWinner.winner);
         if (canFinalizeTrick()) trickActionEl.innerHTML = `<button class="bid-btn active" style="padding:5px 8px;font-size:0.74rem;" onclick="finalizeTrick(false)">Lanjut • ${SEAT_META[pendingWinner.winner].code}</button>`;
-        else trickActionEl.innerHTML = `<span class="slot-tag" style="padding:4px 8px;">Menunggu ${isHumanSeat(pendingWinner.winner) ? SEAT_META[pendingWinner.winner].code : "Host"} Lanjut...</span>`;
+        else trickActionEl.innerHTML = `<span class="slot-tag" style="padding:4px 8px;">Menunggu ${isHumanSeat(ctrl) ? SEAT_META[ctrl].code : "Host"} Lanjut...</span>`;
       } else if (roomState.code && !cardsRevealed) trickActionEl.innerHTML = isRoomHost() ? `<button class="bid-btn active" style="padding:6px 12px;font-size:0.78rem;" onclick="startBoardByHost()">Lanjut</button>` : `<span class="slot-tag" style="padding:4px 8px;">Menunggu Host Lanjut...</span>`;
       else trickActionEl.innerHTML = "";
       document.getElementById("bidHistory").textContent = bids.length ? bids.map(b => `${SEAT_META[b.seat].code}: ${b.pass ? "/" : b.dbl ? b.dbl : `${b.level}${SUIT_CODE[b.suit]}`}`).join(" → ") : "-";
